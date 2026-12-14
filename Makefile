@@ -100,16 +100,16 @@ mock: ### run mockgen
 	mockgen -source ./internal/usecase/contracts.go -package usecase_test > ./internal/usecase/mocks_usecase_test.go
 .PHONY: mock
 
-migrate-create:  ### create new migration
-	migrate create -ext sql -dir db/migrations '$(word 2,$(MAKECMDGOALS))'
+migrate-create: ### create new migration (usage: make migrate-create name=create_users)
+	migrate create -ext sql -dir db/migrations -seq $(name)
 .PHONY: migrate-create
 
 migrate-up: ### migration up
-	migrate -path db/migrations -database '$(PG_URL)?sslmode=disable' up
+	migrate -path db/migrations -database '$(DB_URL)?sslmode=disable' up
 .PHONY: migrate-up
 
 migrate-down: ### migration down
-	migrate -path db/migrations -database '$(PG_URL)?sslmode=disable' down 1
+	migrate -path db/migrations -database '$(DB_URL)?sslmode=disable' down 1
 .PHONY: migrate-down
 
 sqlc-generate: ### generate Go code from db/queries into db/sqlc
