@@ -30,7 +30,7 @@ Use the following technologies as the project's standard stack.
 | SQL generation | sqlc |
 | Database migrations | Versioned SQL migrations |
 | Logging | `log/slog` |
-| Configuration | Existing `configs` and `settings` packages |
+| Configuration | Existing `configs` packages |
 | Environment variables | `.env` / deployment environment |
 | Validation | Existing validation utilities or a lightweight validator |
 | Testing | Go testing package |
@@ -66,7 +66,7 @@ Use the existing WebSocket implementation and dependencies. Do not introduce ano
 
 The existing project structure is the source of truth.
 
-The project already contains API, WebSocket, gRPC, structs, configuration, environment, settings, and repository components.
+The project already contains API, WebSocket, gRPC, configuration, environment, and repository components.
 
 **Preserve these existing components and their paths. Do not rename, move, recreate, or duplicate them without an explicit requirement.**
 
@@ -81,17 +81,12 @@ The following is a conceptual reference structure, not an instruction to reorgan
 ├── configs/
 │   └── base.go
 │
-├── settings/
-│   └── ...
-│
 ├── internal/
 │   ├── api/                    # Existing HTTP API module
 │   ├── websocket/              # Existing WebSocket module
 │   ├── grpc/                   # Existing gRPC module
 │   ├── middleware/
 │   └── router/
-│
-├── structs/                    # Existing project structs/models
 │
 ├── repository/
 │   ├── data_generator/
@@ -480,7 +475,6 @@ The project already has:
 - `.env`
 - `.env.example`
 - `configs/`
-- `settings/`
 - `configs/base.go`
 
 These are the existing configuration sources and must be reused.
@@ -508,11 +502,6 @@ These are the existing configuration sources and must be reused.
 - Validates required configuration.
 - Provides the application's configuration to startup code.
 
-**settings/**
-- Preserve the existing package and its established responsibilities.
-- Reuse existing settings structures and defaults.
-- Do not create a second environment loader.
-- Do not introduce duplicate configuration sources.
 
 ### Configuration rules
 
@@ -834,22 +823,10 @@ PostgreSQL
 
 ---
 
-# 13. Existing Structs and Models
-
-The existing structs/models directory is the project's canonical location for shared structures.
-
-Before creating a struct:
-
-1. Search the existing project for an equivalent structure.
-2. Reuse it if its responsibility matches.
-3. Extend it carefully if the new fields belong to the same concept.
-4. Create a new structure only when it represents a genuinely different responsibility.
-
 ### Model separation
 
 Keep these concepts separate:
 
-- Domain/application structs.
 - API request and response DTOs.
 - WebSocket message structures.
 - gRPC protobuf messages.
@@ -1168,7 +1145,6 @@ Before implementing any feature:
 
 1. Inspect the existing project structure.
 2. Read the relevant existing packages.
-3. Check for reusable structs, methods, services, and utilities.
 4. Understand the existing API, WebSocket, and gRPC implementations.
 5. Understand configuration and settings responsibilities.
 6. Identify the correct architectural layer.
@@ -1308,7 +1284,7 @@ When a requirement conflicts with these rules:
 # FINAL NON-NEGOTIABLE PRINCIPLES
 
 1. Follow the existing project structure.
-2. Reuse existing API, WebSocket, gRPC, structs, configs, and settings.
+2. Reuse existing API, WebSocket, gRPC, configs.
 3. Keep transport logic separate from business logic.
 4. Use BLL for all application business functionality.
 5. Use DAL for all database operations.
@@ -1329,7 +1305,7 @@ When a requirement conflicts with these rules:
 
 **DEFAULT LOGGING:** Structured logging with `log/slog`.
 
-**DEFAULT CONFIGURATION:** Existing `.env` + `configs/base.go` + `settings/`.
+**DEFAULT CONFIGURATION:** Existing `.env` + `configs/base.go`.
 
 **DEFAULT DATABASE:** PostgreSQL + pgx/v5 + pgxpool + sqlc.
 
