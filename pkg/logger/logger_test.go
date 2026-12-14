@@ -53,6 +53,30 @@ func TestNewSetsGlobalLevel(t *testing.T) {
 	}
 }
 
+func TestNewNamedWritesFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	l, err := NewNamed("info", "json", dir, "core")
+	if err != nil {
+		t.Fatalf("NewNamed: %v", err)
+	}
+	defer l.Close()
+
+	l.Info("named file log")
+
+	path := dir + "/core/core.log"
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+
+	out := string(data)
+	if !strings.Contains(out, "named file log") || !strings.Contains(out, `"component":"core"`) {
+		t.Fatalf("expected component+message in %s, got: %s", path, out)
+	}
+}
+
 func TestInfoAndWarn_LogMessageWithAndWithoutArgs(t *testing.T) {
 	t.Parallel()
 

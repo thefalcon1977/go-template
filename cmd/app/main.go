@@ -13,13 +13,19 @@ func main() {
 		log.Fatalf("config error: %s", err)
 	}
 
-	l := logger.New(cfg.Logger.Level, cfg.Logger.Format)
+	l, err := logger.NewNamed(cfg.Logger.Level, cfg.Logger.Format, cfg.Logger.Dir, "core")
+	if err != nil {
+		log.Fatalf("logger error: %s", err)
+	}
+	defer l.Close()
+
 	l.Info(
-		"config loaded env=%s addr=%s:%s log_level=%s log_format=%s",
+		"config loaded env=%s addr=%s:%s log_level=%s log_format=%s log_dir=%s",
 		cfg.Environment,
 		cfg.Server.Host,
 		cfg.Server.Port,
 		cfg.Logger.Level,
 		cfg.Logger.Format,
+		cfg.Logger.Dir,
 	)
 }

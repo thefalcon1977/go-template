@@ -28,6 +28,7 @@ type DatabaseConfig struct {
 type LoggerConfig struct {
 	Level  string `env:"LEVEL" envDefault:"info"`
 	Format string `env:"FORMAT" envDefault:"json"`
+	Dir    string `env:"DIR" envDefault:"logs"`
 }
 
 func Load() (*Config, error) {

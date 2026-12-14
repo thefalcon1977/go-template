@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,13 +23,55 @@ type Interface interface {
 // Logger -.
 type Logger struct {
 	logger *zerolog.Logger
+	file   *os.File
 }
 
 var _ Interface = (*Logger)(nil)
 
-// New creates a logger from LOG_LEVEL and LOG_FORMAT (.env / configs).
+// New creates a stdout-only logger from LOG_LEVEL and LOG_FORMAT.
 // format: "json" (default) or "text" / "console".
 func New(level, format string) *Logger {
+	return newLogger(level, format, os.Stdout, nil, "")
+}
+
+// NewNamed creates a logger that writes to stdout and logs/<name>/<name>.log.
+// Example: NewNamed("debug", "json", "logs", "core") -> logs/core/core.log
+func NewNamed(level, format, logDir, name string) (*Logger, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("logger name is required")
+	}
+
+	if strings.TrimSpace(logDir) == "" {
+		logDir = "logs"
+	}
+
+	dir := filepath.Join(logDir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create log dir %s: %w", dir, err)
+	}
+
+	path := filepath.Join(dir, name+".log")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open log file %s: %w", path, err)
+	}
+
+	output := io.MultiWriter(os.Stdout, file)
+	return newLogger(level, format, output, file, name), nil
+}
+
+// Close closes the underlying log file, if any.
+func (l *Logger) Close() error {
+	if l == nil || l.file == nil {
+		return nil
+	}
+	err := l.file.Close()
+	l.file = nil
+	return err
+}
+
+func newLogger(level, format string, output io.Writer, file *os.File, name string) *Logger {
 	var l zerolog.Level
 
 	switch strings.ToLower(level) {
@@ -46,25 +89,30 @@ func New(level, format string) *Logger {
 
 	zerolog.SetGlobalLevel(l)
 
-	var output io.Writer = os.Stdout
+	writer := output
 	switch strings.ToLower(format) {
 	case "text", "console":
-		output = zerolog.ConsoleWriter{
-			Out:        os.Stdout,
+		writer = zerolog.ConsoleWriter{
+			Out:        output,
 			TimeFormat: time.RFC3339,
 		}
 	}
 
-	skipFrameCount := 3
-	zl := zerolog.
-		New(output).
+	ctx := zerolog.
+		New(writer).
 		With().
 		Timestamp().
-		CallerWithSkipFrameCount(zerolog.CallerSkipFrameCount + skipFrameCount).
-		Logger()
+		CallerWithSkipFrameCount(zerolog.CallerSkipFrameCount + 3)
+
+	if name != "" {
+		ctx = ctx.Str("component", name)
+	}
+
+	zl := ctx.Logger()
 
 	return &Logger{
 		logger: &zl,
+		file:   file,
 	}
 }
 
