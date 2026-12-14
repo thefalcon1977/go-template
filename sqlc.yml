@@ -1,0 +1,54 @@
+version: "2"
+
+sql:
+  - engine: "postgresql"
+
+    # Database schema and migrations
+    schema: "db/migrations"
+
+    # Hand-written SQL queries
+    queries: "db/queries"
+
+    # Go code generation
+    gen:
+      go:
+        # Generated package
+        package: "sqlc"
+
+        # Generated code directory
+        out: "db/sqlc"
+
+        # Mandatory PostgreSQL driver
+        sql_package: "pgx/v5"
+
+        # Generate Querier interface for repository abstraction
+        emit_interface: true
+
+        # Return empty slices instead of nil for :many queries
+        emit_empty_slices: true
+
+        # Use pointers for nullable database columns
+        emit_pointers_for_null_types: true
+
+        # Generate enum validation methods
+        emit_enum_valid_method: true
+
+        # Generate functions returning all enum values
+        emit_all_enum_values: true
+
+        # Keep database models separate from API DTOs
+        emit_json_tags: false
+        emit_db_tags: false
+
+        # Keep generated queries simple
+        emit_prepared_queries: false
+
+        # Use idiomatic singularized table names
+        emit_exact_table_names: false
+
+        # Do not duplicate SQL source inside generated Go files
+        emit_sql_as_comment: false
+
+    # Strict SQL validation
+    strict_order_by: true
+    strict_function_checks: true

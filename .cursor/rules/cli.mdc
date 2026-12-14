@@ -1,0 +1,1327 @@
+---
+description: Mandatory Go CLI and command management standards covering server lifecycle, PostgreSQL, pgx, sqlc, migrations, data generation, seeding, configuration, testing, builds, and development operations.
+alwaysApply: true
+---
+
+# Go CLI — Command Management Rules
+
+These rules define the mandatory standards for CLI development and command execution in this project.
+
+**Technology:** Go + CLI + PostgreSQL + pgx/v5 + sqlc.
+
+The project already has API, WebSocket, gRPC, DAL, BLL, data_generator, configs, settings, and environment files.
+
+Always inspect and reuse existing implementations before creating new commands or packages.
+
+**Core principle: CLI commands orchestrate application functionality. They must not duplicate business logic or database implementation.**
+
+---
+
+# 1. CLI Architecture
+
+Use a centralized CLI with clear command groups.
+
+For a project with multiple nested commands, prefer Cobra. If a CLI framework already exists, preserve and reuse it.
+
+Preferred framework when no CLI framework exists:
+
+- `github.com/spf13/cobra`
+
+### Mandatory rules
+
+- Use a single root command.
+- Organize commands by responsibility.
+- Keep command implementations small.
+- Separate command definitions from business logic.
+- Reuse existing application services.
+- Use constructor-based dependency injection.
+- Use context.Context for command execution.
+- Support standard `--help` and `--version`.
+- Provide meaningful error messages.
+- Use appropriate process exit codes.
+- Avoid introducing multiple CLI frameworks.
+- Do not implement shell commands that duplicate existing Go functionality.
+
+### Reference command structure
+
+```text
+app
+│
+├── serve
+│   ├── api
+│   ├── websocket
+│   ├── grpc
+│   └── all
+│
+├── db
+│   ├── ping
+│   ├── status
+│   └── migrate
+│       ├── up
+│       ├── down
+│       ├── version
+│       └── create
+│
+├── sqlc
+│   └── generate
+│
+├── data
+│   ├── generate
+│   ├── seed
+│   └── status
+│
+├── config
+│   └── validate
+│
+├── test
+│
+├── version
+│
+└── completion
+```
+
+This is the recommended logical command hierarchy. Do not implement every command unnecessarily; implement commands that provide real project functionality.
+
+---
+
+# 2. CLI Directory Structure
+
+Preserve the existing application entrypoints.
+
+If a separate CLI binary is needed, use a structure similar to:
+
+```text
+/
+├── cmd/
+│   ├── api/
+│   │   └── main.go
+│   │
+│   └── cli/
+│       └── main.go
+│
+├── internal/
+│   └── cli/
+│       ├── root.go
+│       ├── dependencies.go
+│       │
+│       └── commands/
+│           ├── serve.go
+│           ├── db.go
+│           ├── migrate.go
+│           ├── sqlc.go
+│           ├── data.go
+│           ├── config.go
+│           └── version.go
+│
+├── configs/
+├── settings/
+├── repository/
+│   ├── data_generator/
+│   ├── data_access_layer/
+│   └── data_layer_logic/
+│
+├── db/
+│   ├── migrations/
+│   ├── queries/
+│   └── sqlc/
+│
+├── internal/
+│   ├── api/
+│   ├── websocket/
+│   ├── grpc/
+│   └── middleware/
+│
+├── .env
+├── .env.example
+├── Makefile
+├── go.mod
+└── go.sum
+```
+
+### Directory responsibilities
+
+**cmd/cli/**
+- CLI executable entrypoint.
+- Initializes the CLI.
+- Handles process exit behavior.
+- Does not contain business logic.
+
+**internal/cli/**
+- CLI root command.
+- Dependency construction.
+- Command registration.
+- Common CLI utilities.
+
+**internal/cli/commands/**
+- Individual command implementations.
+- Argument and flag validation.
+- Calling existing application components.
+- Formatting command output.
+
+**repository/data_generator/**
+- Owns synthetic data generation and fixtures.
+- Must not depend on CLI packages.
+- Must not become a general database administration layer.
+
+### Strict rules
+
+- Do not move existing application entrypoints unnecessarily.
+- Do not create a second application startup implementation.
+- Do not place business logic inside command files.
+- Do not put SQL queries inside CLI commands.
+- Do not let CLI packages import Gin handlers.
+- Do not make DAL or BLL depend on CLI packages.
+
+---
+
+# 3. Root Command and Initialization
+
+The root command is responsible for common CLI configuration.
+
+### Root command responsibilities
+
+- Define the application name.
+- Define the application version.
+- Register subcommands.
+- Configure help and usage output.
+- Load shared configuration when necessary.
+- Initialize shared dependencies only when required.
+- Provide common flags.
+- Establish command context.
+
+### Common global flags
+
+| Flag | Purpose |
+|---|---|
+| `--config` | Configuration file path, if supported by existing config |
+| `--env` | Environment selection when supported |
+| `--log-level` | Override logging level |
+| `--output` | Output format, such as text or JSON |
+| `--no-color` | Disable colored output |
+| `--verbose` | Enable additional command diagnostics |
+
+Avoid adding flags that duplicate existing configuration unnecessarily.
+
+### Rules
+
+- Use the existing configuration loader.
+- Initialize the centralized logger.
+- Do not initialize PostgreSQL for commands that do not need a database.
+- Do not initialize API, WebSocket, or gRPC servers for database-only operations.
+- Initialize dependencies lazily where practical.
+- Validate command arguments before performing operations.
+- Avoid side effects during root command initialization.
+
+### Important
+
+`--env` must not silently override production safeguards.
+
+Destructive or data-writing commands must validate the actual target environment.
+
+---
+
+# 4. Configuration Management
+
+Reuse the existing configuration architecture:
+
+- `.env`
+- `.env.example`
+- `configs/base.go`
+- `settings/`
+
+### Mandatory rules
+
+- Load configuration through `configs/base.go`.
+- Reuse existing typed configuration structures.
+- Validate required settings.
+- Inject configuration into command dependencies.
+- Do not read environment variables directly from individual commands.
+- Do not create another configuration loader.
+- Never print database credentials or secrets.
+- Never include passwords in CLI error messages.
+- Never use hardcoded DSNs or server ports.
+
+### Configuration validation
+
+Provide:
+
+```bash
+app config validate
+```
+
+This command should:
+
+- Load existing configuration.
+- Check required settings.
+- Validate types and formats.
+- Validate port ranges.
+- Validate duration values.
+- Check required application configuration.
+- Report missing and invalid settings.
+- Avoid exposing actual secret values.
+
+Example output:
+
+```text
+Configuration validation
+
+[OK] Environment
+[OK] Server configuration
+[OK] Database configuration
+[OK] Logger configuration
+[OK] WebSocket configuration
+[OK] gRPC configuration
+
+Configuration is valid.
+```
+
+Do not attempt to start all application services just to validate configuration.
+
+---
+
+# 5. Server Management Commands
+
+Provide consistent commands for application server lifecycle management.
+
+### Recommended commands
+
+```bash
+app serve
+app serve api
+app serve websocket
+app serve grpc
+app serve all
+```
+
+Use existing server implementations.
+
+### Server command responsibilities
+
+- Load configuration.
+- Initialize logging.
+- Initialize required dependencies.
+- Initialize database connections when needed.
+- Start the requested server.
+- Handle startup failures.
+- Listen for termination signals.
+- Gracefully shut down services.
+- Close resources.
+
+### Server architecture
+
+```text
+CLI serve command
+       |
+       v
+Application Bootstrap
+       |
+       +------------------+
+       |         |        |
+       v         v        v
+      API    WebSocket   gRPC
+       |         |        |
+       +---------+--------+
+                 |
+                 v
+             BLL / DAL
+                 |
+                 v
+             PostgreSQL
+```
+
+### Startup rules
+
+- Do not implement server initialization separately in each CLI command.
+- Reuse existing application constructors.
+- Initialize dependencies once.
+- Validate configuration before starting.
+- Fail startup if required infrastructure is unavailable.
+- Do not automatically execute database migrations.
+- Do not silently ignore server initialization errors.
+
+### Shutdown rules
+
+- Handle SIGINT and SIGTERM.
+- Use context cancellation.
+- Stop accepting new requests.
+- Gracefully shut down HTTP.
+- Gracefully stop gRPC.
+- Close WebSocket connections.
+- Wait for active operations where appropriate.
+- Close database pools.
+- Release resources.
+- Flush logs if the logger requires it.
+
+### Important
+
+Do not use abrupt process termination for normal server shutdown.
+
+Use graceful shutdown with bounded deadlines.
+
+### Health endpoints
+
+Reuse existing health endpoints where available.
+
+Recommended distinction:
+
+- Liveness: Is the process alive?
+- Readiness: Can the service accept work?
+- Dependency health: Is PostgreSQL or another required dependency available?
+
+Do not make liveness fail simply because a temporary external dependency is unavailable.
+
+---
+
+# 6. Database Management Commands
+
+All database commands must respect the mandatory database stack:
+
+- PostgreSQL.
+- pgx/v5.
+- pgxpool.
+- sqlc.
+- SQL migrations.
+
+### Recommended commands
+
+```bash
+app db ping
+app db status
+
+app db migrate up
+app db migrate down
+app db migrate version
+app db migrate create create_users
+```
+
+### `db ping`
+
+Responsibilities:
+
+- Load database configuration.
+- Establish a database connection.
+- Verify PostgreSQL availability.
+- Report connection success or failure.
+- Avoid exposing credentials.
+
+Example:
+
+```text
+Database connection
+
+[OK] PostgreSQL is reachable
+[OK] Authentication successful
+[OK] Database is available
+```
+
+Do not print the complete connection string.
+
+### `db status`
+
+Report useful database information:
+
+- Database availability.
+- Database version.
+- Migration version.
+- Migration state.
+- Connection pool statistics when applicable.
+
+Do not expose sensitive database metadata to unauthorized users.
+
+### Rules
+
+- Reuse the existing pgx infrastructure where appropriate.
+- Do not create duplicate database connection managers.
+- Do not use database/sql.
+- Do not use an ORM.
+- Do not execute arbitrary SQL from command arguments.
+- Do not expose credentials in output.
+- Use context and timeouts.
+- Return nonzero exit codes on failures.
+
+---
+
+# 7. Database Migration Commands
+
+Migrations must use the existing versioned SQL migration system.
+
+Directory:
+
+```text
+db/migrations/
+```
+
+### Required operations
+
+```bash
+app db migrate up
+app db migrate down
+app db migrate version
+app db migrate create add_user_roles
+```
+
+Optional status output:
+
+```text
+Migration Status
+
+Current version: 000004
+Dirty state: false
+Pending migrations: 2
+```
+
+### Migration rules
+
+- Use the project's established migration tool.
+- Never introduce a second migration system.
+- Never create tables automatically during application startup.
+- Never modify an already-applied migration.
+- Never put application business logic in migrations.
+- Never bypass migration version tracking.
+- Never execute migrations implicitly from ordinary CLI commands.
+- Use migration locking or equivalent protection when supported.
+- Handle dirty migration states explicitly.
+
+### Migration up
+
+- Apply pending migrations.
+- Display the number of migrations applied.
+- Report migration failures.
+- Do not print secrets.
+
+### Migration down
+
+This operation is potentially destructive.
+
+- Require explicit operator intent.
+- Display the target migration before execution.
+- Support an explicit step count.
+- Require confirmation for destructive changes.
+- Require `--yes` for non-interactive execution.
+- Never silently roll back multiple migrations.
+- Do not permit accidental production rollback.
+
+### Migration create
+
+Generate correctly versioned files:
+
+```text
+000005_add_user_roles.up.sql
+000005_add_user_roles.down.sql
+```
+
+Rules:
+
+- Validate migration names.
+- Use sequential versioning supported by the migration tool.
+- Create both migration files.
+- Do not overwrite existing migration files.
+- Leave migration contents for explicit implementation.
+- Never generate application business logic inside migrations.
+
+### Force migration
+
+Do not expose migration force or dirty-state repair as an ordinary routine command.
+
+Such recovery operations require explicit operator intervention and a clear explanation of the consequences.
+
+---
+
+# 8. sqlc Management Commands
+
+The SQL source of truth is:
+
+```text
+db/queries/
+```
+
+Generated code belongs to:
+
+```text
+db/sqlc/
+```
+
+### Required commands
+
+```bash
+sqlc generate
+```
+
+Or through the project workflow:
+
+```bash
+make sqlc
+```
+
+An optional CLI wrapper may expose:
+
+```bash
+app sqlc generate
+```
+
+### Rules
+
+- Use the installed, pinned sqlc version.
+- Generate code from the existing sqlc.yaml.
+- Do not manually edit generated code.
+- Do not implement custom CRUD generators.
+- Do not modify generated code to fix SQL errors.
+- Report generation failures.
+- Do not regenerate unrelated code.
+- Do not execute sqlc generation during normal API startup.
+
+After SQL or relevant schema changes:
+
+1. Update SQL migrations when necessary.
+2. Update queries.
+3. Run sqlc generation.
+4. Review generated changes.
+5. Run Go tests.
+
+### Prohibited
+
+- Manual edits in `db/sqlc/`.
+- Another SQL code generator.
+- ORM-based model generation.
+- Duplicate query generation commands.
+
+---
+
+# 9. Data Generator Management
+
+The project already contains:
+
+```text
+repository/data_generator/
+```
+
+This package owns synthetic data generation, fixtures, and seed builders.
+
+**CLI commands must call the existing data_generator implementation. They must not duplicate data generation algorithms.**
+
+### Recommended commands
+
+```bash
+app data generate
+app data generate users
+app data generate users --count 1000
+
+app data seed
+app data seed users
+app data seed --dry-run
+app data status
+```
+
+### Data generator responsibilities
+
+- Generate synthetic users.
+- Generate synthetic roles and permissions.
+- Generate domain-specific fixtures.
+- Generate relational test datasets.
+- Generate deterministic test data when requested.
+- Support controlled batch generation.
+- Provide reusable builders and factories.
+- Produce data for development and testing.
+
+### Data generation rules
+
+- Use synthetic information.
+- Never use real customer data as random seed content.
+- Avoid hardcoded personal data from real individuals.
+- Provide configurable record counts.
+- Support reproducible random generation.
+- Support explicit random seeds.
+- Validate requested record counts.
+- Avoid unbounded generation.
+- Avoid loading large datasets into memory unnecessarily.
+- Support batch processing where appropriate.
+
+### Recommended flags
+
+| Flag | Purpose |
+|---|---|
+| `--count` | Number of records |
+| `--seed` | Reproducible random seed |
+| `--format` | Output format |
+| `--output` | Output destination |
+| `--batch-size` | Batch processing size |
+| `--dry-run` | Preview without writing |
+| `--force` | Explicit overwrite where supported |
+
+### Example
+
+```bash
+app data generate users \
+    --count 10000 \
+    --seed 12345 \
+    --format json \
+    --output ./tmp/users.json
+```
+
+The generated output must not overwrite tracked source files without explicit approval.
+
+### Important
+
+Data generation and database seeding are different operations.
+
+- `generate` produces synthetic data or fixtures.
+- `seed` inserts prepared data into a target database.
+
+Keep these responsibilities separate.
+
+---
+
+# 10. Database Seeding Commands
+
+Seeding is a controlled database write operation.
+
+### Recommended commands
+
+```bash
+app data seed
+app data seed users
+app data seed --dataset development
+app data seed --dry-run
+```
+
+### Rules
+
+- Use existing data_generator builders.
+- Use DAL or dedicated seed execution methods for database insertion.
+- Never write SQL strings inside command implementations.
+- Use parameterized generated queries.
+- Use pgx transactions when atomicity is required.
+- Use batching for large datasets.
+- Handle unique constraints.
+- Make seeding idempotent when possible.
+- Report inserted, skipped, and failed record counts.
+- Allow deterministic seed datasets.
+
+### Environment protection
+
+Database seeding must be disabled in production by default.
+
+- Permit normal seeding only in approved development/test environments.
+- Require explicit exceptional approval for production data writes.
+- Never bypass production protections using only a generic `--force` flag.
+- Require explicit confirmation for destructive or large-scale seeding.
+- Never execute destructive cleanup implicitly.
+
+### Dry-run
+
+Support:
+
+```bash
+app data seed --dry-run
+```
+
+A dry-run must not modify the database.
+
+It should report:
+
+- Target dataset.
+- Target environment.
+- Expected record count.
+- Operation types.
+- Potential conflicts when they can be determined safely.
+
+### Prohibited
+
+- Automatically seeding on application startup.
+- Automatically truncating tables.
+- Automatically dropping schemas.
+- Inserting uncontrolled amounts of data.
+- Generating fake data using real sensitive personal records.
+- Running development seed operations against production.
+
+---
+
+# 11. Build and Development Commands
+
+Keep Makefile commands as the primary developer convenience interface.
+
+### Recommended Makefile commands
+
+```bash
+make run
+make build
+
+make fmt
+make vet
+make lint
+
+make test
+make test-race
+make test-integration
+
+make sqlc
+
+make migrate-create name=create_users
+make migrate-up
+make migrate-down
+make migrate-status
+
+make db-ping
+
+make generate-data
+make seed
+make clean
+```
+
+### Command responsibilities
+
+| Command | Responsibility |
+|---|---|
+| `run` | Start local application |
+| `build` | Compile binaries |
+| `fmt` | Format Go code |
+| `vet` | Run go vet |
+| `lint` | Run configured linters |
+| `test` | Run unit tests |
+| `test-race` | Run race detector |
+| `test-integration` | Run integration tests |
+| `sqlc` | Generate sqlc code |
+| `migrate-create` | Create migration files |
+| `migrate-up` | Apply migrations |
+| `migrate-down` | Roll back according to explicit policy |
+| `migrate-status` | Display migration status |
+| `db-ping` | Verify database connectivity |
+| `generate-data` | Generate synthetic datasets |
+| `seed` | Insert approved seed datasets |
+| `clean` | Remove safe local build artifacts |
+
+### Rules
+
+- Keep Makefile commands simple.
+- Avoid duplicating complex business logic in shell scripts.
+- Delegate commands to Go tools or existing project tooling.
+- Reuse `.env` loading behavior.
+- Fall back to `.env.example` only according to the existing project contract.
+- Never print secrets.
+- Do not hardcode production credentials.
+- Avoid destructive cleanup commands.
+
+---
+
+# 12. Code Generation and Development Tools
+
+Use existing generation tools when the project requires them.
+
+Potential commands:
+
+```bash
+make generate
+make sqlc
+make proto
+```
+
+### Rules
+
+- `sqlc` generates database access code.
+- Protobuf generation updates generated gRPC code using the established toolchain.
+- Do not manually edit generated sqlc or protobuf files.
+- Pin tool versions.
+- Keep generation reproducible.
+- Review generated changes.
+- Avoid running unrelated generators.
+- Do not run generation automatically during server startup.
+
+Use a single `make generate` only when its constituent generators are explicitly defined and documented.
+
+---
+
+# 13. Version and Information Commands
+
+Provide useful informational commands.
+
+### Recommended commands
+
+```bash
+app version
+app --help
+app help
+app completion bash
+app completion zsh
+app completion fish
+```
+
+### Version information
+
+Report:
+
+- Application version.
+- Git commit when available.
+- Build date when available.
+- Go version.
+- Build mode when useful.
+
+Example:
+
+```text
+Application: go-template
+Version: 1.0.0
+Commit: abc1234
+Build Date: 2026-12-14
+Go Version: go1.x
+```
+
+Do not expose secrets, internal server addresses, database credentials, or deployment-sensitive information.
+
+### Completion
+
+If Cobra is used, provide shell completion where useful.
+
+Do not introduce a separate shell completion framework.
+
+---
+
+# 14. Command Flags and Arguments
+
+All command inputs must be validated.
+
+### Rules
+
+- Use descriptive flag names.
+- Provide useful default values.
+- Document accepted formats.
+- Validate required arguments.
+- Reject invalid record counts.
+- Reject invalid migration steps.
+- Validate environment names.
+- Validate output paths.
+- Avoid ambiguous shorthand flags.
+- Avoid positional arguments when named flags improve clarity.
+
+### Flag naming
+
+Prefer:
+
+```bash
+--count
+--batch-size
+--dry-run
+--output
+--format
+--environment
+--steps
+--yes
+```
+
+Avoid inconsistent alternatives such as:
+
+```bash
+-n
+--num
+--number-of-records
+```
+
+Use shorthand only for commonly used flags when it does not conflict with existing conventions.
+
+### Confirmation flags
+
+Use `--yes` to explicitly approve operations that otherwise require interactive confirmation.
+
+Rules:
+
+- Do not automatically assume approval in non-interactive environments.
+- Do not use `--yes` as a substitute for production safeguards.
+- Do not expose dangerous operations without clear warnings.
+- Make destructive command behavior explicit in help output.
+
+---
+
+# 15. Command Output and Exit Codes
+
+Commands should be predictable and automation-friendly.
+
+### Output modes
+
+Support readable text by default.
+
+Where useful, support:
+
+```bash
+--output json
+```
+
+JSON output must be machine-readable and consistent.
+
+### Rules
+
+- Send normal output to stdout.
+- Send diagnostic errors to stderr.
+- Never mix debug output with machine-readable JSON output.
+- Avoid unnecessary ANSI colors when output is piped.
+- Support `--no-color`.
+- Do not print credentials.
+- Avoid excessive output.
+- Display progress for long-running operations where useful.
+- Provide actionable error messages.
+
+### Exit codes
+
+Use conventional process exit behavior:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | General application failure |
+| 2 | Invalid arguments or usage |
+| 3 | Configuration failure |
+| 4 | Database or dependency failure |
+| 5 | Migration or data operation failure |
+| 130 | Interrupted by user |
+
+These are suggested conventions. Keep them centralized and consistent.
+
+Never call `os.Exit()` inside reusable services, DAL, BLL, or generator packages.
+
+Only the executable entrypoint should translate command errors into process exit codes.
+
+---
+
+# 16. Command Context and Cancellation
+
+All commands that perform blocking operations must support context cancellation.
+
+### Rules
+
+- Use context.Context.
+- Respect SIGINT and SIGTERM.
+- Use timeouts for database connections.
+- Support cancellation for long-running generation tasks.
+- Stop batch operations safely.
+- Close database connections.
+- Release resources.
+- Avoid uncontrolled goroutines.
+- Avoid detached work without an explicit job lifecycle.
+
+For server commands, use graceful shutdown.
+
+For database and migration commands, do not assume cancellation means the database operation was rolled back.
+
+Always account for the actual transaction or migration state.
+
+---
+
+# 17. Security and Destructive Operation Protection
+
+Database and server management commands can affect production infrastructure.
+
+Security is mandatory.
+
+### Protected operations
+
+- Database migration rollback.
+- Data seeding.
+- Data deletion.
+- Table truncation.
+- Schema reset.
+- Database drop.
+- Production data generation.
+- Configuration replacement.
+
+### Mandatory safeguards
+
+- Identify the target environment.
+- Validate permissions where applicable.
+- Display the target before destructive actions.
+- Require explicit operator confirmation.
+- Support non-interactive operation safely.
+- Require deliberate authorization for production changes.
+- Never expose credentials in command output.
+- Record important administrative actions appropriately.
+
+### Strict prohibitions
+
+- Never drop production databases through an ordinary seed/reset command.
+- Never truncate all tables automatically.
+- Never reset a schema during server startup.
+- Never execute destructive commands implicitly.
+- Never treat `--force` as unrestricted production authorization.
+
+Operations such as database deletion and schema destruction must require a separate explicit administrative implementation and authorization.
+
+---
+
+# 18. CLI Dependency Management
+
+The CLI should reuse existing application infrastructure.
+
+### Reuse
+
+- Existing configuration loader.
+- Existing centralized logger.
+- Existing database pool.
+- Existing DAL.
+- Existing BLL.
+- Existing data_generator.
+- Existing server constructors.
+- Existing migration tooling.
+
+### Prohibited
+
+- Creating another database manager.
+- Creating another logger.
+- Creating another configuration loader.
+- Creating another business logic layer.
+- Duplicating seed generators.
+- Running database queries directly from command files.
+- Implementing alternative server startup logic.
+- Introducing multiple CLI frameworks.
+- Adding dependencies for functionality already implemented in the standard library or existing packages.
+
+### Dependency initialization
+
+Only initialize what each command requires.
+
+Examples:
+
+| Command | Required dependencies |
+|---|---|
+| `version` | Build metadata |
+| `config validate` | Configuration loader |
+| `serve api` | Configuration, logger, API dependencies |
+| `serve all` | Application infrastructure |
+| `db ping` | Configuration, pgxpool |
+| `db migrate up` | Migration configuration and migration tooling |
+| `sqlc generate` | sqlc executable |
+| `data generate` | data_generator |
+| `data seed` | Configuration, generator, DAL and database |
+
+Do not initialize the entire application for every command.
+
+---
+
+# 19. Testing CLI Commands
+
+All important CLI commands must be testable.
+
+### Unit tests
+
+Test:
+
+- Argument parsing.
+- Flag validation.
+- Configuration validation.
+- Command execution.
+- Exit behavior.
+- Output formatting.
+- Confirmation handling.
+- Error handling.
+
+### Integration tests
+
+Test:
+
+- Database ping.
+- Migration execution.
+- Migration status.
+- Seeding.
+- Data generation.
+- Server startup and shutdown.
+- Configuration loading.
+
+### Rules
+
+- Use temporary directories for generated files.
+- Use isolated PostgreSQL databases for database tests.
+- Never run integration tests against production.
+- Use deterministic test data.
+- Avoid tests that depend on command execution order.
+- Test cancellation and interruption.
+- Test invalid arguments.
+- Test failure scenarios.
+- Use subprocess tests only when actual process behavior needs verification.
+
+---
+
+# 20. AI Development Enforcement
+
+Before creating or modifying a CLI command:
+
+1. Inspect existing command and Makefile implementations.
+2. Inspect existing application entrypoints.
+3. Inspect the configuration and settings packages.
+4. Inspect existing logger initialization.
+5. Inspect DAL and BLL methods.
+6. Inspect data_generator.
+7. Inspect migration and sqlc tooling.
+8. Reuse existing functionality.
+9. Avoid creating duplicate infrastructure.
+
+When creating a new command:
+
+1. Identify its responsibility.
+2. Determine required dependencies.
+3. Define arguments and flags.
+4. Validate inputs.
+5. Call existing application components.
+6. Provide meaningful output.
+7. Handle errors and cancellation.
+8. Apply safeguards for data modification.
+9. Add tests.
+10. Update help text and project documentation.
+
+### Important
+
+A CLI command must orchestrate existing functionality.
+
+For example:
+
+```text
+CLI: data seed
+      |
+      v
+Data Generator
+      |
+      v
+DAL
+      |
+      v
+sqlc
+      |
+      v
+pgx
+      |
+      v
+PostgreSQL
+```
+
+Never implement a second database access layer just for CLI commands.
+
+---
+
+# 21. Recommended Complete Command Reference
+
+The following is the project's recommended command catalog.
+
+## Application
+
+```bash
+app --help
+app version
+app config validate
+```
+
+## Server
+
+```bash
+app serve
+app serve api
+app serve websocket
+app serve grpc
+app serve all
+```
+
+## Database
+
+```bash
+app db ping
+app db status
+```
+
+## Migrations
+
+```bash
+app db migrate up
+app db migrate down --steps 1
+app db migrate version
+app db migrate create create_users
+```
+
+## SQL Generation
+
+```bash
+app sqlc generate
+```
+
+## Data Generation
+
+```bash
+app data generate
+app data generate users --count 1000
+app data generate users --count 1000 --seed 12345
+```
+
+## Database Seeding
+
+```bash
+app data seed
+app data seed users
+app data seed --dry-run
+```
+
+## Development
+
+```bash
+make run
+make build
+make fmt
+make vet
+make lint
+make test
+make test-race
+make test-integration
+make generate
+make clean
+```
+
+## Shell Completion
+
+```bash
+app completion bash
+app completion zsh
+app completion fish
+```
+
+Only implement commands supported by the project. Do not create empty or placeholder commands merely to match this catalog.
+
+---
+
+# 22. Final Non-Negotiable Principles
+
+1. Use a centralized CLI architecture.
+2. Prefer Cobra for a new CLI with nested command groups.
+3. Preserve existing application entrypoints.
+4. Keep commands separate from business logic.
+5. Reuse existing configuration and settings.
+6. Reuse the centralized structured logger.
+7. Reuse DAL, BLL, and data_generator.
+8. Use pgx/v5 and sqlc for database operations.
+9. Keep migrations explicit and version-controlled.
+10. Never run migrations automatically during server startup.
+11. Never run data generation or seeding automatically during startup.
+12. Protect production database operations.
+13. Support context cancellation and graceful shutdown.
+14. Validate command arguments and flags.
+15. Use predictable output and exit codes.
+16. Make commands testable.
+17. Do not duplicate existing application functionality.
+18. Never expose secrets in CLI output.
+
+**DEFAULT CLI ARCHITECTURE:**
+
+`CLI → Existing Application Components → BLL / DAL / Infrastructure`
+
+**DEFAULT DATABASE STACK:**
+
+`PostgreSQL + pgx/v5 + pgxpool + sqlc`
+
+**DEFAULT LOGGER:**
+
+`Existing Centralized Logger + log/slog`
+
+**DEFAULT CONFIGURATION:**
+
+`configs/base.go + settings + .env`
+
+**DEFAULT DATA GENERATION:**
+
+`CLI → repository/data_generator → DAL (for seeding)`
+
+**DEFAULT SERVER LIFECYCLE:**
+
+`CLI → Application Bootstrap → API / WebSocket / gRPC → Graceful Shutdown`
+
+Follow these rules for all CLI and command-related development unless explicitly overridden by the user.
