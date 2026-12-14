@@ -1,0 +1,1080 @@
+---
+description: Mandatory Go structured logging standards covering slog, logger architecture, dependency injection, log levels, JSON output, request correlation, error handling, security, API, WebSocket, gRPC, database logging, and testing.
+alwaysApply: true
+---
+
+# Go Logger — Global Project Rules
+
+These rules define the mandatory logging architecture and standards for this Go project.
+
+**Default logging technology: Go standard library `log/slog`.**
+
+The project already has configuration, settings, API, WebSocket, gRPC, DAL, and BLL components. Inspect the existing logger implementation before making changes.
+
+Reuse existing logging utilities and configuration. Never create duplicate logging systems.
+
+**Core principle: Use centralized, structured, contextual logging throughout the application.**
+
+---
+
+# 1. Mandatory Logging Stack
+
+Use the following logging standards:
+
+| Responsibility | Required |
+|---|---|
+| Logging framework | Go `log/slog` |
+| Structured logging | `slog` attributes |
+| Production output | JSON |
+| Development output | Human-readable text |
+| Logger initialization | Application startup |
+| Dependency injection | Constructors |
+| Request correlation | Request ID |
+| Distributed correlation | Trace ID / Span ID when available |
+| Configuration | Existing `configs` and `settings` |
+| Testing | `testing` + in-memory writer |
+
+### Mandatory rules
+
+- ALWAYS use `log/slog` unless an existing centralized logger is already established.
+- ALWAYS use structured logging.
+- ALWAYS initialize the logger once during application startup.
+- ALWAYS inject logger dependencies where logging is needed.
+- ALWAYS configure logging through the existing configuration architecture.
+- ALWAYS use appropriate log levels.
+- ALWAYS include useful contextual attributes.
+- ALWAYS protect sensitive information.
+- NEVER introduce multiple logging frameworks.
+- NEVER create a logger for every request.
+- NEVER use printing statements as application logging.
+
+### Strictly prohibited alternatives
+
+Do not introduce these unless explicitly requested or already established by the project:
+
+- Zap
+- Zerolog
+- Logrus
+- Apex Log
+- Another custom logging framework
+
+Do not migrate an existing centralized logger simply to replace it with `slog`.
+
+---
+
+# 2. Logger Architecture
+
+Use one centralized logger initialization and consistent logger injection.
+
+Reference architecture:
+
+```text
+Application Startup
+        |
+        v
+Logger Configuration
+        |
+        v
+Centralized Logger
+        |
+        +-------------------+
+        |         |         |
+        v         v         v
+       API      BLL        DAL
+        |         |         |
+        v         v         v
+    WebSocket   Services  Database
+        |
+        v
+       gRPC
+```
+
+### Responsibilities
+
+**Logger initialization**
+- Configure output destination.
+- Configure log level.
+- Configure text or JSON format.
+- Configure source information when appropriate.
+- Create the centralized logger instance.
+
+**Transport layer**
+- Log request lifecycle events.
+- Include request and trace identifiers.
+- Log transport failures.
+- Avoid logging sensitive payloads.
+
+**BLL**
+- Log meaningful business workflow events.
+- Log failures when the layer has relevant context.
+- Avoid logging every method invocation.
+
+**DAL**
+- Log database failures when necessary.
+- Include operation and repository context.
+- Never expose SQL credentials or sensitive parameter values.
+
+**Infrastructure**
+- Log startup and shutdown events.
+- Log service initialization failures.
+- Log unexpected infrastructure errors.
+
+### Rules
+
+- Do not create independent logging architectures for API, WebSocket, and gRPC.
+- Reuse the same configured logger.
+- Do not introduce circular dependencies.
+- Keep logger initialization outside handlers and repositories.
+- Do not use database-backed logging for ordinary application logs.
+
+---
+
+# 3. Directory Structure
+
+Reuse the existing logging package if present.
+
+A possible organization is:
+
+```text
+/
+├── internal/
+│   └── logger/
+│       ├── logger.go
+│       ├── options.go
+│       └── context.go
+│
+├── configs/
+│   └── base.go
+│
+├── settings/
+│   └── ...
+│
+└── cmd/
+    └── api/
+        └── main.go
+```
+
+This structure is illustrative.
+
+### Rules
+
+- Preserve the existing logger package location.
+- Do not create duplicate logger packages.
+- Keep logger configuration separate from business logic.
+- Keep logger initialization centralized.
+- Do not place application-specific business logic in the logger package.
+- Keep logging utilities small and reusable.
+
+---
+
+# 4. Logger Initialization
+
+Initialize the logger once during application startup.
+
+### Mandatory requirements
+
+- Load the log level from typed configuration.
+- Select the output format using application environment.
+- Use JSON output in production.
+- Use readable text output in development.
+- Write application logs to stdout by default in containerized deployments.
+- Support stderr for diagnostics when appropriate.
+- Configure source information when useful.
+- Avoid hardcoded environment-specific values.
+- Reuse the logger instance throughout the application.
+
+### Example implementation
+
+```go
+package logger
+
+import (
+    "io"
+    "log/slog"
+    "strings"
+)
+
+type Config struct {
+    Environment string
+    Level       string
+    AddSource   bool
+    Output      io.Writer
+}
+
+func New(cfg Config) *slog.Logger {
+    var level slog.Level
+
+    switch strings.ToLower(cfg.Level) {
+    case "debug":
+        level = slog.LevelDebug
+    case "warn", "warning":
+        level = slog.LevelWarn
+    case "error":
+        level = slog.LevelError
+    default:
+        level = slog.LevelInfo
+    }
+
+    output := cfg.Output
+    if output == nil {
+        output = defaultOutput()
+    }
+
+    options := &slog.HandlerOptions{
+        Level:     level,
+        AddSource: cfg.AddSource,
+    }
+
+    var handler slog.Handler
+
+    switch strings.ToLower(cfg.Environment) {
+    case "production", "staging":
+        handler = slog.NewJSONHandler(output, options)
+    default:
+        handler = slog.NewTextHandler(output, options)
+    }
+
+    return slog.New(handler)
+}
+```
+
+The `defaultOutput()` implementation should use an explicitly selected standard output destination.
+
+This example is illustrative. Adapt it to existing application settings and avoid duplicating configuration structures.
+
+### Global logger
+
+- Prefer passing `*slog.Logger` through constructors.
+- Do not depend on `slog.Default()` throughout application code.
+- `slog.SetDefault()` may be configured once during startup when standard-library logging integration is required.
+- Do not repeatedly replace the default logger at runtime.
+
+---
+
+# 5. Configuration Management
+
+Use the existing configuration architecture:
+
+- `.env`
+- `.env.example`
+- `configs/base.go`
+- `settings/`
+
+Never create another configuration loader for logging.
+
+### Recommended environment variables
+
+```env
+APP_ENV=development
+
+LOG_LEVEL=debug
+LOG_FORMAT=text
+LOG_ADD_SOURCE=false
+LOG_OUTPUT=stdout
+```
+
+Production example:
+
+```env
+APP_ENV=production
+
+LOG_LEVEL=info
+LOG_FORMAT=json
+LOG_ADD_SOURCE=false
+LOG_OUTPUT=stdout
+```
+
+These are suggested settings. Reuse existing variable names if already defined.
+
+### Configuration rules
+
+- Parse logging configuration in `configs/base.go`.
+- Validate configured log levels.
+- Use typed configuration.
+- Inject logging configuration during application initialization.
+- Never call `os.Getenv` inside handlers, BLL, DAL, or middleware.
+- Never hardcode production log settings.
+- Update `.env.example` when adding new required settings.
+
+### Log level validation
+
+Only support explicitly defined levels:
+
+- DEBUG
+- INFO
+- WARN
+- ERROR
+
+Invalid configured levels should have a documented fallback or cause startup validation to fail.
+
+Do not silently accept arbitrary level names.
+
+---
+
+# 6. Log Levels
+
+Use log levels consistently.
+
+| Level | Purpose | Examples |
+|---|---|---|
+| DEBUG | Detailed diagnostic information | Internal state transitions |
+| INFO | Normal important events | Startup, shutdown, successful workflows |
+| WARN | Unexpected but recoverable conditions | Retry, degraded dependency |
+| ERROR | Failed operations requiring attention | Database failure, unexpected application error |
+
+### DEBUG
+
+Use for:
+- Detailed troubleshooting.
+- Development diagnostics.
+- Important internal state transitions.
+- Retry attempts where useful.
+
+Do not enable excessive DEBUG logging in production.
+
+### INFO
+
+Use for:
+- Application startup and shutdown.
+- Server initialization.
+- Important business workflow completion.
+- Configuration summaries that contain no secrets.
+- Significant infrastructure lifecycle events.
+
+Do not log every successful function call.
+
+### WARN
+
+Use for:
+- Recoverable dependency problems.
+- Unexpected but handled conditions.
+- Retry attempts.
+- Degraded application behavior.
+- Approaching configured operational limits.
+
+Do not use WARN for normal validation errors that are expected application behavior.
+
+### ERROR
+
+Use for:
+- Unexpected operation failures.
+- Database failures.
+- Infrastructure failures.
+- Unhandled application errors.
+- Operations requiring investigation.
+
+Do not use ERROR for every unsuccessful HTTP response.
+
+### Critical rule
+
+Never log the same failure at ERROR level in every application layer.
+
+Log an error at the layer that has the necessary operational context or handles the failure boundary.
+
+---
+
+# 7. Structured Logging
+
+Always use structured attributes instead of formatted string messages.
+
+### Correct
+
+```go
+logger.Info(
+    "user created",
+    slog.Int64("user_id", userID),
+    slog.String("operation", "create_user"),
+)
+```
+
+### Incorrect
+
+```go
+logger.Infof("User %d created successfully", userID)
+```
+
+The second example is not appropriate for `slog` and loses the benefits of consistent structured attributes.
+
+### Attribute naming
+
+Use consistent field names throughout the application.
+
+Recommended attributes:
+
+| Attribute | Purpose |
+|---|---|
+| `request_id` | HTTP request correlation |
+| `trace_id` | Distributed tracing correlation |
+| `span_id` | Trace span correlation |
+| `user_id` | Authenticated user identifier, when safe |
+| `method` | HTTP method |
+| `route` | HTTP route template |
+| `status` | HTTP response status |
+| `duration` | Operation duration |
+| `operation` | Logical operation name |
+| `service` | Application service |
+| `component` | Application component |
+| `error` | Error information |
+| `database` | Database identifier, when appropriate |
+
+### Rules
+
+- Use stable attribute names.
+- Use the correct data types.
+- Prefer `slog.String`, `slog.Int`, `slog.Int64`, and `slog.Duration`.
+- Use `slog.Group` for related structured data.
+- Avoid deeply nested attributes without a clear benefit.
+- Avoid dynamically changing attribute names.
+- Avoid putting important searchable information only inside message text.
+
+### Example
+
+```go
+logger.Error(
+    "database operation failed",
+    slog.String("operation", "get_user"),
+    slog.String("component", "user_repository"),
+    slog.Int64("user_id", userID),
+    slog.Any("error", err),
+)
+```
+
+---
+
+# 8. Logger Dependency Injection
+
+Inject logger dependencies through constructors.
+
+### Rules
+
+- Pass `*slog.Logger` to components that genuinely need logging.
+- Use child loggers with `With()` for component metadata.
+- Avoid hidden global logger dependencies.
+- Avoid initializing loggers inside methods.
+- Avoid creating multiple logger instances with inconsistent configuration.
+- Do not inject a logger into every small struct unnecessarily.
+
+### Example
+
+```go
+type UserLogic struct {
+    dal    *dal.UserRepository
+    logger *slog.Logger
+}
+
+func NewUserLogic(
+    repository *dal.UserRepository,
+    logger *slog.Logger,
+) *UserLogic {
+    return &UserLogic{
+        dal: repository,
+        logger: logger.With(
+            slog.String("component", "user_logic"),
+        ),
+    }
+}
+```
+
+### Component logger
+
+Use `With()` to attach stable component information once.
+
+```go
+repositoryLogger := logger.With(
+    slog.String("component", "user_repository"),
+)
+
+handlerLogger := logger.With(
+    slog.String("component", "user_handler"),
+)
+```
+
+Do not repeat the same component attribute on every log statement when it is already attached to the logger.
+
+---
+
+# 9. Contextual Logging
+
+Use context-aware logging when request or trace correlation is required.
+
+### Rules
+
+- Use `logger.InfoContext()` and `logger.ErrorContext()` where appropriate.
+- Propagate the original operation context.
+- Include request IDs from trusted context values.
+- Include trace IDs when available from tracing infrastructure.
+- Do not store arbitrary logger instances in request context.
+- Do not create a new context without preserving cancellation.
+- Do not use request context after its lifecycle ends.
+
+### Example
+
+```go
+logger.InfoContext(
+    ctx,
+    "user lookup completed",
+    slog.Int64("user_id", userID),
+)
+```
+
+### Correlation attributes
+
+When available, logs should include:
+
+```text
+request_id
+trace_id
+span_id
+```
+
+Use established tracing utilities if present.
+
+Do not invent trace IDs or pretend logs are distributed-trace correlated when no tracing context exists.
+
+---
+
+# 10. HTTP API Logging
+
+Use centralized Gin logging middleware.
+
+Record one completion event for each relevant HTTP request.
+
+### Recommended request attributes
+
+- Request ID.
+- HTTP method.
+- Route template.
+- Response status.
+- Request duration.
+- Client IP when appropriate.
+- User agent when useful.
+- Authenticated identity when safe.
+- Error classification.
+
+### Example
+
+```go
+logger.Info(
+    "http request completed",
+    slog.String("request_id", requestID),
+    slog.String("method", c.Request.Method),
+    slog.String("route", c.FullPath()),
+    slog.Int("status", c.Writer.Status()),
+    slog.Duration("duration", duration),
+)
+```
+
+### Rules
+
+- Log the final response status after handler execution.
+- Prefer `c.FullPath()` over raw URL paths.
+- Do not log full request or response bodies by default.
+- Never log passwords, tokens, cookies, or authorization headers.
+- Avoid sensitive query parameters.
+- Avoid excessive logging for health-check endpoints.
+- Avoid duplicate request completion logs.
+- Do not use ERROR level for expected client errors.
+
+### HTTP status logging guidance
+
+| Status range | Suggested logging |
+|---|---|
+| 2xx | INFO or DEBUG, depending on endpoint volume |
+| 3xx | DEBUG or INFO |
+| 4xx | WARN only when operationally relevant |
+| 5xx | ERROR |
+
+This is a guideline, not an unconditional mapping. A normal user validation error should not automatically be considered an infrastructure error.
+
+---
+
+# 11. DAL and Database Logging
+
+Logging in DAL should focus on database operations and failures.
+
+### Recommended events
+
+- Unexpected database operation failures.
+- Connection initialization failures.
+- Transaction failures.
+- Important bulk-operation failures.
+- Database dependency degradation.
+
+### Rules
+
+- Include operation names.
+- Include repository/component names.
+- Include safe record identifiers when useful.
+- Wrap errors with context.
+- Do not log database passwords.
+- Do not log full connection strings.
+- Do not log sensitive SQL parameters.
+- Do not log entire SQL query results.
+- Avoid logging every successful CRUD operation.
+- Avoid logging the same error again in BLL without additional context.
+
+### Example
+
+```go
+user, err := queries.GetUserByID(ctx, userID)
+if err != nil {
+    logger.ErrorContext(
+        ctx,
+        "failed to retrieve user",
+        slog.String("operation", "get_user"),
+        slog.Int64("user_id", userID),
+        slog.Any("error", err),
+    )
+
+    return nil, fmt.Errorf("get user %d: %w", userID, err)
+}
+```
+
+Only log here when DAL is the appropriate operational logging boundary. Otherwise return a contextual error and allow the higher-level boundary to log it.
+
+### SQL logging
+
+- Do not enable raw SQL logging globally in production without a specific requirement.
+- Never log sensitive query parameters.
+- Use database observability and query metrics for performance investigation.
+- Avoid using logs as a replacement for database monitoring.
+
+---
+
+# 12. BLL and Business Logging
+
+BLL should log meaningful business events, not every internal function invocation.
+
+### Appropriate events
+
+- Important workflow completion.
+- Unexpected business dependency failure.
+- Background operation failure.
+- Retry exhaustion.
+- Important state transitions.
+- Significant operational events.
+
+### Rules
+
+- Do not log every method entry and exit.
+- Do not duplicate HTTP request logging.
+- Do not log routine validation failures at ERROR level.
+- Avoid logging sensitive business payloads.
+- Include relevant safe entity identifiers.
+- Use stable operation names.
+- Preserve application error information.
+
+### Important
+
+Logging a business event and logging an HTTP request are different concerns.
+
+Do not duplicate the same event across BLL and API unless each log adds genuinely useful information.
+
+---
+
+# 13. WebSocket Logging
+
+Use the centralized logger for existing WebSocket functionality.
+
+### Log appropriate events
+
+- Connection established.
+- Connection terminated.
+- Authentication failures.
+- Abnormal disconnects.
+- Protocol errors.
+- Unexpected message-processing failures.
+- Important connection lifecycle events.
+
+### Recommended attributes
+
+- `connection_id`
+- `request_id`
+- `user_id`, when safe
+- `remote_ip`, when appropriate
+- `event`
+- `close_code`
+- `duration`
+
+### Rules
+
+- Do not log every message by default.
+- Do not log complete message payloads by default.
+- Never log credentials or tokens.
+- Avoid high-volume DEBUG logging in production.
+- Include correlation identifiers when available.
+- Do not create a logger per incoming message.
+- Release connection resources properly.
+
+---
+
+# 14. gRPC Logging
+
+Use the centralized logger through the existing unary and stream interceptors.
+
+### Recommended attributes
+
+- `grpc_method`
+- `grpc_service`
+- `grpc_status`
+- `duration`
+- `request_id`
+- `trace_id`
+- `user_id`, when safe
+
+### Rules
+
+- Log request completion at interceptor boundaries.
+- Include RPC status and duration.
+- Avoid logging protobuf message contents by default.
+- Never log credentials or sensitive metadata.
+- Distinguish expected RPC errors from unexpected internal failures.
+- Support both unary and streaming RPCs.
+- Reuse the centralized logger.
+- Avoid duplicate logging from service handlers.
+
+### Error levels
+
+- Expected invalid input: DEBUG or INFO.
+- Authentication failure: INFO or WARN, depending on security policy.
+- Rate-limit rejection: WARN when operationally relevant.
+- Unexpected internal failure: ERROR.
+- Dependency unavailable: ERROR or WARN, depending on severity.
+
+---
+
+# 15. Error Logging
+
+Log errors with sufficient context to diagnose the failure.
+
+### Rules
+
+- Always preserve the original error with `%w`.
+- Use structured error attributes.
+- Include the operation that failed.
+- Include component information.
+- Add safe identifiers when useful.
+- Never expose internal errors to clients.
+- Never silently ignore errors.
+- Never log the same error repeatedly in every layer.
+- Do not discard error information when converting errors between layers.
+
+### Example
+
+```go
+if err != nil {
+    return fmt.Errorf("create user: %w", err)
+}
+```
+
+At the appropriate operational boundary:
+
+```go
+logger.ErrorContext(
+    ctx,
+    "user creation failed",
+    slog.String("operation", "create_user"),
+    slog.Any("error", err),
+)
+```
+
+### Stack traces
+
+- Do not assume `slog.Any("error", err)` automatically includes a stack trace.
+- Capture stack traces only when they provide meaningful diagnostic value.
+- Avoid introducing expensive stack capture for every expected error.
+- Never expose stack traces through external API responses.
+
+---
+
+# 16. Sensitive Data Protection
+
+Security is mandatory for all logging.
+
+### NEVER log
+
+- Passwords.
+- Password hashes.
+- Access tokens.
+- Refresh tokens.
+- API keys.
+- Authorization headers.
+- Cookies.
+- Session secrets.
+- Private keys.
+- Database credentials.
+- Full connection strings.
+- Sensitive personal information.
+- Complete authentication payloads.
+- Sensitive file contents.
+
+### Rules
+
+- Use an explicit allowlist of loggable attributes.
+- Redact sensitive values before logging.
+- Avoid logging entire request or response objects.
+- Avoid logging arbitrary structs that might contain secrets.
+- Do not depend exclusively on developers remembering which fields are sensitive.
+- Use separate audit logging policies for security-critical events.
+- Prevent log injection by using structured attributes rather than concatenating untrusted input into message strings.
+
+### Important
+
+Do not introduce generic request-body logging that captures credentials or personal information.
+
+Logging must never become a data-leak path.
+
+---
+
+# 17. Audit Logging
+
+Audit logs are different from ordinary application logs.
+
+Use audit logging for security- and compliance-relevant actions when required.
+
+Examples:
+
+- Authentication success and failure.
+- Permission changes.
+- Role assignments.
+- Administrative actions.
+- Account state changes.
+- Sensitive data access when required by policy.
+
+### Rules
+
+- Record who performed an action.
+- Record what action was performed.
+- Record the target resource.
+- Record when it occurred.
+- Include request correlation information.
+- Avoid recording sensitive payload contents.
+- Protect audit records from unauthorized modification.
+- Use durable storage when audit retention is required.
+- Do not assume stdout application logs are an adequate compliance audit trail.
+
+Do not implement a separate audit infrastructure without an actual project requirement.
+
+---
+
+# 18. Log Output and Production Operations
+
+### Development
+
+Prefer human-readable text output.
+
+### Production
+
+Prefer structured JSON written to stdout.
+
+Example JSON log:
+
+```json
+{
+  "time": "2026-12-14T12:00:00Z",
+  "level": "INFO",
+  "msg": "http request completed",
+  "service": "api",
+  "component": "http",
+  "request_id": "req-123",
+  "method": "GET",
+  "route": "/api/v1/users/:id",
+  "status": 200,
+  "duration": "12ms"
+}
+```
+
+### Operational rules
+
+- Write logs to stdout/stderr by default in containerized deployments.
+- Let the deployment or logging platform handle collection and retention.
+- Avoid application-managed file rotation in containers unless explicitly required.
+- Do not write unbounded logs to local disk.
+- Do not block request processing on remote log delivery.
+- Use an established log collector or agent where appropriate.
+- Preserve timestamps and severity.
+- Keep JSON output machine-readable.
+
+---
+
+# 19. Log Volume and Performance
+
+Logging must not become a performance bottleneck.
+
+### Mandatory practices
+
+- Avoid excessive DEBUG logging.
+- Avoid logging large payloads.
+- Avoid expensive formatting before checking log levels.
+- Avoid repeated attribute construction for disabled log levels when expensive.
+- Reuse logger instances.
+- Avoid unnecessary stack trace generation.
+- Avoid synchronous remote logging in request handlers.
+- Avoid unbounded in-memory logging queues.
+- Avoid uncontrolled asynchronous logging goroutines.
+- Use sampling only when appropriate for high-volume events.
+
+### Rules
+
+- Do not log every database query in production.
+- Do not log every WebSocket message in production.
+- Do not log every internal function call.
+- Do not use logs to replace application metrics.
+- Do not use request IDs or user IDs as unbounded metric labels.
+
+Use metrics for counts and latency distributions; use logs for individual diagnostic events.
+
+---
+
+# 20. Logger Testing
+
+The logger implementation and logging behavior must be testable.
+
+### Unit tests
+
+Test:
+
+- Log level configuration.
+- JSON output.
+- Text output.
+- Structured attributes.
+- Component metadata.
+- Error fields.
+- Sensitive information redaction.
+- Output destination.
+- Context-related correlation fields.
+
+### Example
+
+```go
+var buf bytes.Buffer
+
+logger := slog.New(
+    slog.NewJSONHandler(&buf, &slog.HandlerOptions{
+        Level: slog.LevelDebug,
+    }),
+)
+
+logger.Info(
+    "user created",
+    slog.Int64("user_id", 10),
+)
+
+if buf.Len() == 0 {
+    t.Fatal("expected log output")
+}
+```
+
+### Rules
+
+- Use in-memory writers for unit tests.
+- Avoid writing test logs into production log destinations.
+- Test structured attributes rather than brittle formatting assumptions.
+- Test redaction of sensitive values.
+- Test logger configuration for different environments.
+- Test middleware logging separately.
+- Avoid tests that depend on real timestamps or random request IDs without controlling them.
+
+---
+
+# 21. Strictly Prohibited Logging Practices
+
+Unless explicitly authorized, NEVER:
+
+### Frameworks
+- Introduce another logging framework.
+- Create multiple independent logger implementations.
+- Replace an existing centralized logger unnecessarily.
+
+### Architecture
+- Initialize loggers inside handlers.
+- Create a logger instance per request.
+- Hide logger dependencies in global mutable state.
+- Create separate logging architectures for API, gRPC, WebSocket, DAL, and BLL.
+- Introduce circular dependencies.
+
+### Logging behavior
+- Use `fmt.Println` for application logs.
+- Use `log.Println` for application logs.
+- Use `log.Fatal` inside reusable packages.
+- Log every function entry and exit.
+- Log the same failure in every layer.
+- Log full request and response bodies by default.
+- Log sensitive data.
+- Ignore errors without a deliberate reason.
+
+### Configuration
+- Call `os.Getenv` inside business or transport packages.
+- Hardcode production log levels.
+- Create another configuration loader.
+- Change global logging configuration during normal request processing.
+
+### Operations
+- Use application logs as a substitute for metrics.
+- Use application logs as a substitute for durable audit records.
+- Block requests on unnecessary external logging calls.
+- Use unbounded logging buffers.
+- Write unbounded application logs to local disk.
+
+---
+
+# 22. AI Development Enforcement
+
+Before creating or modifying logging functionality:
+
+1. Inspect the existing logger package.
+2. Inspect the existing configuration structures.
+3. Inspect the centralized logging initialization.
+4. Inspect existing API logging middleware.
+5. Inspect WebSocket logging.
+6. Inspect gRPC interceptors.
+7. Reuse existing logging utilities.
+8. Avoid duplicate logger instances or frameworks.
+
+When implementing logging:
+
+1. Use the existing centralized logger.
+2. Use structured attributes.
+3. Choose the appropriate log level.
+4. Include relevant operation context.
+5. Include request or trace correlation when available.
+6. Protect sensitive information.
+7. Avoid duplicate logging.
+8. Add tests where appropriate.
+
+If a task requires replacing the current logger or adding another logging framework, explain the architectural conflict and obtain explicit authorization first.
+
+---
+
+# FINAL NON-NEGOTIABLE RULES
+
+1. Use Go `log/slog` unless an existing centralized logger is already established.
+2. Initialize the logger once during application startup.
+3. Use structured logging exclusively for application events.
+4. Use JSON output in production.
+5. Use readable output in development.
+6. Inject loggers through constructors.
+7. Use `With()` for component-level metadata.
+8. Use contextual logging when request or trace correlation is available.
+9. Use consistent log levels.
+10. Avoid duplicate error logging.
+11. Never log passwords, tokens, secrets, or sensitive payloads.
+12. Use existing configuration and settings.
+13. Reuse the logger across API, WebSocket, gRPC, BLL, and DAL.
+14. Keep audit logging separate from ordinary operational logging.
+15. Never use logging as a replacement for metrics.
+16. Test logging configuration and sensitive-data protection.
+
+**DEFAULT LOGGER:** Go standard library `log/slog`.
+
+**DEFAULT OUTPUT:** JSON in production, text in development.
+
+**DEFAULT INITIALIZATION:** Once during application startup.
+
+**DEFAULT INJECTION:** Constructor-based dependency injection.
+
+**DEFAULT CORRELATION:** Request ID + Trace ID when available.
+
+**DEFAULT SECURITY:** Never log secrets or sensitive information.
+
+Follow these rules for all logging-related development unless explicitly overridden by the user.
