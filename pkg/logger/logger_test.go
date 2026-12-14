@@ -16,7 +16,7 @@ var errTest = errors.New("test error")
 
 // newBufferedLogger. Helper to replace underlying zerolog writer with a buffer and capture logs.
 func newBufferedLogger(level string) (*Logger, *bytes.Buffer) {
-	l := New(level)
+	l := New(level, "json")
 	buf := &bytes.Buffer{}
 	// Recreate the zerolog.Logger to write into buffer while keeping similar options
 	// We keep the same skip frame count so caller field exists, but we don't assert its value
@@ -41,14 +41,14 @@ func TestNewSetsGlobalLevel(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		l := New(tc.in)
+		l := New(tc.in, "json")
 
 		if l == nil || l.logger == nil {
-			t.Fatalf("New(%q) returned nil logger", tc.in)
+			t.Fatalf("New(%q, %q) returned nil logger", tc.in, "json")
 		}
 
 		if got := zerolog.GlobalLevel(); got != tc.want {
-			t.Fatalf("New(%q) global level = %v, want %v", tc.in, got, tc.want)
+			t.Fatalf("New(%q, %q) global level = %v, want %v", tc.in, "json", got, tc.want)
 		}
 	}
 }

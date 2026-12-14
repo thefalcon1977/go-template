@@ -2,8 +2,10 @@ package logger
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 )
@@ -24,8 +26,9 @@ type Logger struct {
 
 var _ Interface = (*Logger)(nil)
 
-// New -.
-func New(level string) *Logger {
+// New creates a logger from LOG_LEVEL and LOG_FORMAT (.env / configs).
+// format: "json" (default) or "text" / "console".
+func New(level, format string) *Logger {
 	var l zerolog.Level
 
 	switch strings.ToLower(level) {
@@ -43,16 +46,25 @@ func New(level string) *Logger {
 
 	zerolog.SetGlobalLevel(l)
 
+	var output io.Writer = os.Stdout
+	switch strings.ToLower(format) {
+	case "text", "console":
+		output = zerolog.ConsoleWriter{
+			Out:        os.Stdout,
+			TimeFormat: time.RFC3339,
+		}
+	}
+
 	skipFrameCount := 3
-	logger := zerolog.
-		New(os.Stdout).
+	zl := zerolog.
+		New(output).
 		With().
 		Timestamp().
 		CallerWithSkipFrameCount(zerolog.CallerSkipFrameCount + skipFrameCount).
 		Logger()
 
 	return &Logger{
-		logger: new(logger),
+		logger: &zl,
 	}
 }
 
