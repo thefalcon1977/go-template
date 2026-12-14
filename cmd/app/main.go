@@ -1,19 +1,23 @@
 package main
 
 import (
-	"log"
-
 	"github.com/thefalcon1977/go-template/configs"
-
+	"github.com/thefalcon1977/go-template/pkg/logger"
 )
 
 func main() {
-	// Configuration
-	cfg, err := config.NewConfig()
+	cfg, err := configs.Load()
+
+	logger := logger.New(cfg.Logger.Level)
+
 	if err != nil {
-		log.Fatalf("Config error: %s", err)
+		logger.Error(err)
 	}
 
-	// Run
-	app.Run(cfg)
+	logger.Info(
+		"config loaded env=%s addr=%s:%s",
+		cfg.Environment,
+		cfg.Server.Host,
+		cfg.Server.Port,
+	)
 }
