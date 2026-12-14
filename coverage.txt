@@ -1,0 +1,24 @@
+mode: atomic
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:29.2,30.1 1 12
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:31.2,31.32 1 12
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:33.3,33.25 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:35.3,35.24 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:37.3,37.24 1 4
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:39.3,39.25 1 5
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:41.3,41.24 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:44.2,45.1 1 12
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:46.2,53.1 2 12
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:54.2,56.1 1 12
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:61.2,62.1 1 2
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:66.2,67.1 1 2
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:71.2,72.1 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:76.2,77.1 1 2
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:81.2,82.1 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:83.2,84.1 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:87.2,87.20 1 11
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:88.3,89.1 1 7
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:90.3,91.1 1 4
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:95.2,95.31 1 8
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:97.3,97.37 1 1
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:99.3,99.29 1 6
+github.com/thefalcon1977/go-template/pkg/logger/logger.go:101.3,101.95 1 1
