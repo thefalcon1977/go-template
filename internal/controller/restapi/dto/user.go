@@ -16,4 +16,5 @@ type UserResponse struct {
     Username string `json:"username"`
     Email    string `json:"email"`
     IsActive bool   `json:"is_active"`
+    Profile   *ProfileResponse `json:"profile,omitempty"`
 }

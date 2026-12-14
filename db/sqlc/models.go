@@ -8,6 +8,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Profile struct {
+	UserID            int64
+	FirstName         *string
+	LastName          *string
+	Bio               *string
+	AvatarKey         *string
+	AvatarContentType *string
+	AvatarSizeBytes   *int64
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type User struct {
 	ID           int64
 	Username     string
