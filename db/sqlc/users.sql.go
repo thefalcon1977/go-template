@@ -84,3 +84,38 @@ func (q *Queries) GetUserCredentialsByEmail(ctx context.Context, email string) (
 	)
 	return i, err
 }
+
+const getUserByID = `-- name: GetUserByID :one
+SELECT
+    id,
+    email,
+	username,
+	created_at,
+	updated_at,
+    is_active
+FROM users
+WHERE id = $1
+`
+
+type GetUserByIDRow struct {
+	ID        int64
+	Username  string
+	Email     string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	IsActive  bool
+}
+
+func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error) {
+	row := q.db.QueryRow(ctx, getUserByID, id)
+	var i GetUserByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Email,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.IsActive,
+	)
+	return i, err
+}

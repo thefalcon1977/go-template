@@ -18,7 +18,7 @@ func main() {
 		log.Fatalf("config error: %s", err)
 	}
 
-	l, err := logger.NewNamed(cfg.Logger.Level, cfg.Logger.Format, cfg.Logger.Dir, "core")
+	l, err := logger.New(cfg.Logger.Level, cfg.Logger.Format, cfg.Logger.Dir, "core")
 	if err != nil {
 		log.Fatalf("logger error: %s", err)
 	}

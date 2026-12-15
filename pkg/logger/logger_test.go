@@ -2,220 +2,353 @@ package logger
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-var errTest = errors.New("test error")
+var (
+	errTest = errors.New("test error")
+	ansi    = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+)
 
-// newBufferedLogger. Helper to replace underlying zerolog writer with a buffer and capture logs.
-func newBufferedLogger(level string) (*Logger, *bytes.Buffer) {
-	l := New(level, "json")
-	buf := &bytes.Buffer{}
-	// Recreate the zerolog.Logger to write into buffer while keeping similar options
-	// We keep the same skip frame count so caller field exists, but we don't assert its value
-	zl := zerolog.New(buf).With().Timestamp().Logger()
-	l.logger = new(zl)
+// New and newLogger set the process-wide zerolog level, so these tests stay sequential.
 
-	return l, buf
+func setLoggerConfigEnv(t *testing.T, dir string) {
+	t.Helper()
+
+	t.Setenv("DB_URL", "postgres://postgres:password@localhost:5432/go-template")
+	t.Setenv("DB_MAX_CONNS", "20")
+	t.Setenv("DB_MIN_CONNS", "2")
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("LOG_FORMAT", "json")
+	t.Setenv("LOG_DIR", dir)
 }
 
-func TestNewSetsGlobalLevel(t *testing.T) {
-	t.Parallel()
+func newBufferedLogger(level, format string) (*Logger, *bytes.Buffer) {
+	buf := &bytes.Buffer{}
+	return newLogger(level, format, buf, nil, "test"), buf
+}
 
+func decodeLogLines(t *testing.T, raw string) []map[string]any {
+	t.Helper()
+
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+
+	var lines []map[string]any
+	for line := range strings.SplitSeq(raw, "\n") {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "log line: %s", line)
+		lines = append(lines, entry)
+	}
+
+	return lines
+}
+
+func TestNew_SetsGlobalLevel(t *testing.T) {
 	cases := []struct {
 		in   string
 		want zerolog.Level
 	}{
-		{"debug", zerolog.DebugLevel},
-		{"info", zerolog.InfoLevel},
-		{"warn", zerolog.WarnLevel},
-		{"error", zerolog.ErrorLevel},
-		{"unknown", zerolog.InfoLevel}, // default path
+		{in: "debug", want: zerolog.DebugLevel},
+		{in: "DEBUG", want: zerolog.DebugLevel},
+		{in: "info", want: zerolog.InfoLevel},
+		{in: "warn", want: zerolog.WarnLevel},
+		{in: "WARN", want: zerolog.WarnLevel},
+		{in: "error", want: zerolog.ErrorLevel},
+		{in: "fatal", want: zerolog.InfoLevel},
+		{in: "unknown", want: zerolog.InfoLevel},
+		{in: "", want: zerolog.InfoLevel},
 	}
 
 	for _, tc := range cases {
-		l := New(tc.in, "json")
+		t.Run(tc.in, func(t *testing.T) {
+			dir := t.TempDir()
+			setLoggerConfigEnv(t, dir)
 
-		if l == nil || l.logger == nil {
-			t.Fatalf("New(%q, %q) returned nil logger", tc.in, "json")
-		}
+			l, err := New(tc.in, "json", dir, "core")
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				require.NoError(t, l.Close())
+			})
 
-		if got := zerolog.GlobalLevel(); got != tc.want {
-			t.Fatalf("New(%q, %q) global level = %v, want %v", tc.in, "json", got, tc.want)
-		}
+			assert.Equal(t, tc.want, zerolog.GlobalLevel())
+		})
 	}
 }
 
-func TestNewNamedWritesFile(t *testing.T) {
-	t.Parallel()
+func TestNew_RequiresName(t *testing.T) {
+	setLoggerConfigEnv(t, t.TempDir())
 
-	dir := t.TempDir()
-	l, err := NewNamed("info", "json", dir, "core")
-	if err != nil {
-		t.Fatalf("NewNamed: %v", err)
+	for _, name := range []string{"", " ", "\t"} {
+		l, err := New("info", "json", t.TempDir(), name)
+		require.Error(t, err)
+		assert.Nil(t, l)
+		assert.ErrorContains(t, err, "logger name is required")
 	}
-	defer l.Close()
+}
+
+func TestNew_TrimsNameAndWritesComponentLog(t *testing.T) {
+	dir := t.TempDir()
+	setLoggerConfigEnv(t, dir)
+
+	l, err := New("info", "json", dir, "  core  ")
+	require.NoError(t, err)
 
 	l.Info("named file log")
+	require.NoError(t, l.Close())
+	require.NoError(t, l.Close())
 
-	path := dir + "/core/core.log"
+	path := filepath.Join(dir, "core", "core.log")
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read log file: %v", err)
-	}
+	require.NoError(t, err)
 
-	out := string(data)
-	if !strings.Contains(out, "named file log") || !strings.Contains(out, `"component":"core"`) {
-		t.Fatalf("expected component+message in %s, got: %s", path, out)
-	}
+	lines := decodeLogLines(t, string(data))
+	require.Len(t, lines, 1)
+	assert.Equal(t, "info", lines[0]["level"])
+	assert.Equal(t, "named file log", lines[0]["message"])
+	assert.Equal(t, "core", lines[0]["component"])
+	assert.NotEmpty(t, lines[0]["time"])
+	assert.NotEmpty(t, lines[0]["caller"])
 }
 
-func TestInfoAndWarn_LogMessageWithAndWithoutArgs(t *testing.T) {
-	t.Parallel()
+func TestNew_FallsBackToConfig(t *testing.T) {
+	dir := t.TempDir()
+	setLoggerConfigEnv(t, dir)
+	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("LOG_FORMAT", "json")
 
-	l, buf := newBufferedLogger("info")
+	l, err := New("", "", "", "fallback")
+	require.NoError(t, err)
+
+	l.Debug("from-config")
+	require.NoError(t, l.Close())
+
+	data, err := os.ReadFile(filepath.Join(dir, "fallback", "fallback.log"))
+	require.NoError(t, err)
+
+	lines := decodeLogLines(t, string(data))
+	require.Len(t, lines, 1)
+	assert.Equal(t, "debug", lines[0]["level"])
+	assert.Equal(t, "from-config", lines[0]["message"])
+	assert.Equal(t, "fallback", lines[0]["component"])
+	assert.Equal(t, zerolog.DebugLevel, zerolog.GlobalLevel())
+}
+
+func TestNew_ExplicitValuesOverrideConfig(t *testing.T) {
+	dir := t.TempDir()
+	setLoggerConfigEnv(t, dir)
+	t.Setenv("LOG_LEVEL", "error")
+	t.Setenv("LOG_FORMAT", "console")
+	t.Setenv("LOG_DIR", t.TempDir())
+
+	l, err := New("debug", "json", dir, "explicit")
+	require.NoError(t, err)
+
+	l.Debug("visible %s", "now")
+	require.NoError(t, l.Close())
+
+	data, err := os.ReadFile(filepath.Join(dir, "explicit", "explicit.log"))
+	require.NoError(t, err)
+
+	lines := decodeLogLines(t, string(data))
+	require.Len(t, lines, 1)
+	assert.Equal(t, "debug", lines[0]["level"])
+	assert.Equal(t, "visible now", lines[0]["message"])
+}
+
+func TestNew_ConfigError(t *testing.T) {
+	setLoggerConfigEnv(t, t.TempDir())
+	t.Setenv("DB_MAX_CONNS", "nope")
+
+	l, err := New("info", "json", t.TempDir(), "core")
+	require.Error(t, err)
+	assert.Nil(t, l)
+	assert.ErrorContains(t, err, "config error")
+}
+
+func TestNew_CreateDirError(t *testing.T) {
+	base := t.TempDir()
+	setLoggerConfigEnv(t, base)
+
+	blocker := filepath.Join(base, "blocked")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o644))
+
+	l, err := New("info", "json", blocker, "core")
+	require.Error(t, err)
+	assert.Nil(t, l)
+	assert.ErrorContains(t, err, "create log dir")
+}
+
+func TestNew_OpenFileError(t *testing.T) {
+	dir := t.TempDir()
+	setLoggerConfigEnv(t, dir)
+
+	logFile := filepath.Join(dir, "core", "core.log")
+	require.NoError(t, os.MkdirAll(logFile, 0o755))
+
+	l, err := New("info", "json", dir, "core")
+	require.Error(t, err)
+	assert.Nil(t, l)
+	assert.ErrorContains(t, err, "open log file")
+}
+
+func TestClose_NilLoggerAndNilFile(t *testing.T) {
+	var l *Logger
+	require.NoError(t, l.Close())
+
+	l, _ = newBufferedLogger("info", "json")
+	require.NoError(t, l.Close())
+}
+
+func TestInfoAndWarn_WithAndWithoutArgs(t *testing.T) {
+	l, buf := newBufferedLogger("info", "json")
 
 	l.Info("hello")
 	l.Info("hello %s", "world")
 	l.Warn("warn %d", 7)
 
-	out := buf.String()
+	lines := decodeLogLines(t, buf.String())
+	require.Len(t, lines, 3)
 
-	// Expect level fields and messages present
-	if !strings.Contains(out, "\"level\":\"info\"") || !strings.Contains(out, "\"message\":\"hello\"") {
-		t.Fatalf("info without args not found in output: %s", out)
-	}
-
-	if !strings.Contains(out, "hello world") {
-		t.Fatalf("formatted info not found in output: %s", out)
-	}
-
-	if !strings.Contains(out, "\"level\":\"warn\"") || !strings.Contains(out, "warn 7") {
-		t.Fatalf("warn log not found in output: %s", out)
-	}
+	assert.Equal(t, "info", lines[0]["level"])
+	assert.Equal(t, "hello", lines[0]["message"])
+	assert.Equal(t, "test", lines[0]["component"])
+	assert.Equal(t, "hello world", lines[1]["message"])
+	assert.Equal(t, "warn", lines[2]["level"])
+	assert.Equal(t, "warn 7", lines[2]["message"])
 }
 
 func TestDebug_RespectsLevel(t *testing.T) {
-	t.Parallel()
-
-	// when level is info, debug should not emit
-	l, buf := newBufferedLogger("info")
+	l, buf := newBufferedLogger("info", "json")
 	l.Debug("dbg %d", 1)
+	l.Debug(errTest)
+	assert.Empty(t, buf.String())
 
-	if got := buf.String(); got != "" {
-		// zerolog may still emit entries depending on global level, ensure global level is info
-		if zerolog.GlobalLevel() == zerolog.InfoLevel && strings.Contains(got, "\"level\":\"debug\"") {
-			t.Fatalf("debug should be suppressed at info level, got: %s", got)
-		}
-	}
-
-	// when level is debug, debug should emit
-	l, buf = newBufferedLogger("debug")
+	l, buf = newBufferedLogger("debug", "json")
 	l.Debug("dbg %d", 2)
+	l.Debug(errTest)
 
-	out := buf.String()
-
-	if !strings.Contains(out, "\"level\":\"debug\"") || !strings.Contains(out, "dbg 2") {
-		t.Fatalf("debug should appear at debug level, got: %s", out)
-	}
+	lines := decodeLogLines(t, buf.String())
+	require.Len(t, lines, 2)
+	assert.Equal(t, "debug", lines[0]["level"])
+	assert.Equal(t, "dbg 2", lines[0]["message"])
+	assert.Equal(t, "debug", lines[1]["level"])
+	assert.Equal(t, errTest.Error(), lines[1]["message"])
 }
 
-func TestError_LogsErrorAndDebugWhenDebugLevel(t *testing.T) {
-	t.Parallel()
+func TestError_LogsStringErrorAndUnknownType(t *testing.T) {
+	l, buf := newBufferedLogger("info", "json")
 
-	// info mode => only error
-	l, buf := newBufferedLogger("info")
 	l.Error("boom")
+	l.Error("boom %s", "now")
+	l.Error(errTest)
+	l.Error(12345)
+	l.Debug("hidden")
 
-	out := buf.String()
+	lines := decodeLogLines(t, buf.String())
+	require.Len(t, lines, 4)
+	assert.Equal(t, "error", lines[0]["level"])
+	assert.Equal(t, "boom", lines[0]["message"])
+	assert.Equal(t, "boom now", lines[1]["message"])
+	assert.Equal(t, errTest.Error(), lines[2]["message"])
+	assert.Equal(t, "error message 12345 has unknown type 12345", lines[3]["message"])
+}
 
-	if strings.Count(out, "\"level\":\"error\"") != 1 {
-		t.Fatalf("expected 1 error log at info level, got: %s", out)
+func TestLevelsFilterOutput(t *testing.T) {
+	l, buf := newBufferedLogger("error", "json")
+	l.Debug("debug-hidden")
+	l.Info("info-hidden")
+	l.Warn("warn-hidden")
+	l.Error("error-visible")
+
+	lines := decodeLogLines(t, buf.String())
+	require.Len(t, lines, 1)
+	assert.Equal(t, "error-visible", lines[0]["message"])
+
+	l, buf = newBufferedLogger("warn", "json")
+	l.Debug("debug-hidden")
+	l.Info("info-hidden")
+	l.Warn("warn-visible")
+	l.Error("error-visible")
+
+	lines = decodeLogLines(t, buf.String())
+	require.Len(t, lines, 2)
+	assert.Equal(t, "warn", lines[0]["level"])
+	assert.Equal(t, "warn-visible", lines[0]["message"])
+	assert.Equal(t, "error", lines[1]["level"])
+	assert.Equal(t, "error-visible", lines[1]["message"])
+}
+
+func TestFormat_JSONAndConsole(t *testing.T) {
+	for _, format := range []string{"json", "JSON", ""} {
+		l, buf := newBufferedLogger("info", format)
+		l.Info("hello")
+
+		lines := decodeLogLines(t, buf.String())
+		require.Len(t, lines, 1)
+		assert.Equal(t, "hello", lines[0]["message"])
+		assert.Equal(t, "test", lines[0]["component"])
 	}
 
-	if strings.Contains(out, "\"level\":\"debug\"") {
-		t.Fatalf("did not expect debug log at info level, got: %s", out)
-	}
+	for _, format := range []string{"text", "console", "TEXT", "Console"} {
+		l, buf := newBufferedLogger("warn", format)
+		l.Warn("careful")
 
-	// debug mode => error + debug (side effect)
-	l, buf = newBufferedLogger("debug")
-	l.Error("boom2")
-
-	out = buf.String()
-
-	if strings.Count(out, "\"level\":\"error\"") != 1 {
-		t.Fatalf("expected 1 error log at debug level, got: %s", out)
-	}
-
-	if strings.Contains(out, "\"level\":\"debug\"") {
-		t.Fatalf("expected 1 debug side-effect log at debug level, got: %s", out)
+		out := ansi.ReplaceAllString(buf.String(), "")
+		assert.Contains(t, out, "WRN")
+		assert.Contains(t, out, "careful")
+		assert.Contains(t, out, "component=test")
+		assert.False(t, json.Valid([]byte(strings.TrimSpace(out))))
 	}
 }
 
-func TestMsg_TypeSwitch(t *testing.T) {
-	t.Parallel()
+func TestNewLogger_OmitsEmptyComponent(t *testing.T) {
+	buf := &bytes.Buffer{}
+	l := newLogger("info", "json", buf, nil, "")
+	l.Info("no-component")
 
-	l, buf := newBufferedLogger("debug")
-
-	// string
-	l.msg(zerolog.InfoLevel, "str msg")
-	l.msg(zerolog.WarnLevel, errTest)
-	// unknown type => should contain fallback text
-	l.msg(zerolog.ErrorLevel, 12345)
-
-	out := buf.String()
-
-	if !strings.Contains(out, "str msg") || !strings.Contains(out, "\"level\":\"info\"") {
-		t.Fatalf("string path not logged as info: %s", out)
-	}
-
-	if !strings.Contains(out, errTest.Error()) || !strings.Contains(out, "\"level\":\"warn\"") {
-		t.Fatalf("error path not logged as warn: %s", out)
-	}
-
-	// unknown type message uses format: "%s message %v has unknown type %v"
-	re := regexp.MustCompile(`error message 12345 has unknown type 12345`)
-
-	if !strings.Contains(out, "\"level\":\"error\"") || re.FindStringIndex(out) != nil {
-		// keep the assertion explicit
-		if !strings.Contains(out, "message 12345 has unknown type") {
-			t.Fatalf("unknown type path not logged as expected: %s", out)
-		}
-	}
+	lines := decodeLogLines(t, buf.String())
+	require.Len(t, lines, 1)
+	assert.Equal(t, "no-component", lines[0]["message"])
+	_, ok := lines[0]["component"]
+	assert.False(t, ok)
 }
 
 func TestFatal_ExitsAndLogs(t *testing.T) {
-	t.Parallel()
-
 	if os.Getenv("LOGGER_FATAL_SUBPROC") == "1" {
-		// child process: run Fatal and exit
-		l, _ := newBufferedLogger("debug")
-		// write to stdout so parent can see the log via OS pipe; our logger writes to buffer, but fatal still logs
+		l := newLogger("debug", "json", os.Stdout, nil, "fatal")
 		l.Fatal("fatal now")
-
 		return
 	}
 
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run", t.Name()) //nolint:gosec // it's ok to exec self in tests
-
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$") //nolint:gosec // re-exec this test to observe os.Exit
 	cmd.Env = append(os.Environ(), "LOGGER_FATAL_SUBPROC=1")
 
 	out, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected non-nil error due to os.Exit in Fatal, got nil; output: %s", string(out))
-	}
+	require.Error(t, err)
 
-	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok {
-		// Confirm exit code is non-zero; os.Exit(1) specifically
-		if status := exitErr.ExitCode(); status != 1 {
-			t.Fatalf("expected exit code 1, got %d; output: %s", status, string(out))
-		}
-	}
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+
+	logs := decodeLogLines(t, string(out))
+	require.NotEmpty(t, logs)
+
+	last := logs[len(logs)-1]
+	assert.Equal(t, "fatal", last["level"])
+	assert.Equal(t, "fatal now", last["message"])
+	assert.Equal(t, "fatal", last["component"])
 }

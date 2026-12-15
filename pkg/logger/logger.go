@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+
+	"github.com/thefalcon1977/go-template/configs"
 )
+
 
 // Interface -.
 type Interface interface {
@@ -28,22 +31,31 @@ type Logger struct {
 
 var _ Interface = (*Logger)(nil)
 
-// New creates a stdout-only logger from LOG_LEVEL and LOG_FORMAT.
-// format: "json" (default) or "text" / "console".
-func New(level, format string) *Logger {
-	return newLogger(level, format, os.Stdout, nil, "")
-}
-
 // NewNamed creates a logger that writes to stdout and logs/<name>/<name>.log.
 // Example: NewNamed("debug", "json", "logs", "core") -> logs/core/core.log
-func NewNamed(level, format, logDir, name string) (*Logger, error) {
+func New(level, format, logDir, name string) (*Logger, error) {
+
+	cfg, err := configs.Load()
+
+	if err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("logger name is required")
 	}
 
 	if strings.TrimSpace(logDir) == "" {
-		logDir = "logs"
+		logDir = cfg.Logger.Dir
+	}
+
+	if strings.TrimSpace(level) == "" {
+		level = cfg.Logger.Level
+	}
+
+	if strings.TrimSpace(format) == "" {
+		format = cfg.Logger.Format
 	}
 
 	dir := filepath.Join(logDir, name)
