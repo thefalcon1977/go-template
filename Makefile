@@ -112,6 +112,10 @@ migrate-down: ### migration down
 	migrate -path db/migrations -database '$(DB_URL)?sslmode=disable' down 1
 .PHONY: migrate-down
 
+migrate-goto: ### migrate to a specific version
+	migrate -path db/migrations -database '$(DB_URL)?sslmode=disable' goto $(VERSION)
+.PHONY: migrate-goto
+
 sqlc-generate: ### generate Go code from db/queries into db/sqlc
 	sqlc generate
 .PHONY: sqlc-generate

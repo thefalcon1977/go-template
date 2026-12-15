@@ -22,7 +22,9 @@ type ServerConfig struct {
 }
 
 type DatabaseConfig struct {
-	URL string `env:"URL,required"`
+	URL      string `env:"URL,required"`
+	MaxConns int32  `env:"MAX_CONNS" envDefault:"20"`
+	MinConns int32  `env:"MIN_CONNS" envDefault:"2"`
 }
 
 type LoggerConfig struct {
