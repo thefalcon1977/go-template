@@ -20,7 +20,7 @@ func NewUserHandler(users *dataaccesslayer.UserRepository) *UserHandler {
 }
 
 func (h *UserHandler) GetUserByID(c *gin.Context) {
-	l, _ := logger.New("", "", "", "user.get_user_by_id")
+	l, _ := logger.New("", "", "", "core")
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
     if err != nil || id <= 0 {
         l.Error(err)
