@@ -131,3 +131,9 @@ Desktop.ini
 .env.development.local
 .env.test.local
 .env.production.local
+
+# ==========================================
+# Coverage test results
+# ==========================================
+
+coverage.txt
