@@ -1,1124 +1,131 @@
 ---
-description: Mandatory Go database architecture, PostgreSQL, pgx/v5, sqlc, SQL conventions, migrations, transactions, performance, and security rules.
+description: Database rules for this repository. PostgreSQL, pgxpool in pkg/database, sqlc.yml, db/migrations, db/queries, and internal/repository/data_access_layer.
 alwaysApply: true
 ---
 
-# Database Rules — Go Projects
+# Database
 
-These rules are mandatory for all database-related development in this project.
-
-The required database stack is:
-
-- **Database:** PostgreSQL
-- **Driver:** pgx/v5
-- **Connection Pool:** pgxpool
-- **Query Generation:** sqlc
-- **Query Language:** PostgreSQL SQL
-- **Migrations:** Version-controlled SQL migrations
-- **Architecture:** Repository pattern with separate data access and business logic layers
-
-**Core principle: Always use PostgreSQL + pgx/v5 + pgxpool + sqlc. Never introduce an ORM.**
+PostgreSQL through `pgx/v5`, `pgxpool`, and sqlc. Do not add an ORM or another driver.
 
 ---
 
-# 1. Mandatory Technology Stack
+# 1. Where code goes
 
-All database functionality MUST use the following technologies.
-
-| Responsibility | Required Technology |
+| Piece | Path |
 |---|---|
-| Database | PostgreSQL |
-| PostgreSQL Driver | pgx/v5 |
-| Connection Management | pgxpool |
-| SQL Code Generation | sqlc |
-| Query Definitions | PostgreSQL SQL |
-| Migrations | SQL migration files |
-| Transaction Management | pgx.Tx |
-| Query Execution | sqlc-generated methods |
-| Database Testing | Real PostgreSQL / Testcontainers |
+| Pool | `pkg/database/postgres.go`, package `database` |
+| Migrations | `db/migrations/` |
+| SQL queries | `db/queries/` |
+| Generated Go | `db/sqlc/`, package `sqlc` |
+| sqlc config | `sqlc.yml` |
+| Repositories | `internal/repository/data_access_layer/`, package `dataaccesslayer` |
+| Domain models | `internal/entity/account/auth` |
 
-### Required dependencies
+`internal/app` creates one pool and one `*sqlc.Queries`, then passes `*sqlc.Queries` into repository constructors. Repositories in this repo do not hold `*pgxpool.Pool`. Add the pool to a repository only when that repository must begin a transaction.
+
+Handlers must not import `db/sqlc` or `pgxpool`. Business logic must not contain SQL strings.
+
+---
+
+# 2. Pool
+
+Use `database.NewPool(ctx, cfg.Database)`.
+
+- DSN comes from `configs.DatabaseConfig.URL` (`DB_URL`). Never hardcode it.
+- `MaxConns` and `MinConns` come from config. Non-positive values fall back to 20 and 2. `MinConns` greater than `MaxConns` is an error.
+- Lifetime is 1 hour, idle time is 30 minutes, health check is 1 minute.
+- Startup ping uses a 5 second timeout. A failed ping closes the pool and returns the error.
+- Close the pool with `defer` in `internal/app`. Do not create a pool per request.
+
+---
+
+# 3. sqlc
+
+`sqlc.yml` is the config. Relevant generation settings already in that file:
+
+- engine `postgresql`, schema `db/migrations`, queries `db/queries`
+- package `sqlc`, output `db/sqlc`, `sql_package: pgx/v5`
+- `emit_interface`, `emit_empty_slices`, `emit_pointers_for_null_types` are true
+- `emit_json_tags` and `emit_db_tags` are false
+- `emit_prepared_queries` and `emit_sql_as_comment` are false
+
+Workflow after a schema or query change:
 
 ```bash
-go get github.com/jackc/pgx/v5
-go get github.com/sqlc-dev/sqlc
+make sqlc
 ```
 
-Install the sqlc CLI separately using the project's chosen version-management approach.
+That target runs `sqlc generate`. `make sqlc-compile`, `make sqlc-diff`, and `make sqlc-vet` are the check targets. Do not edit `db/sqlc/` by hand. If generated code and `db/queries/` disagree, fix the SQL and regenerate.
 
-### Mandatory rules
+Query files that exist:
 
-- ALWAYS use pgx/v5.
-- ALWAYS use pgxpool for connection pooling.
-- ALWAYS use sqlc for application database queries.
-- ALWAYS define SQL queries in `db/queries/`.
-- ALWAYS generate database access code using sqlc.
-- ALWAYS use PostgreSQL-native features when appropriate.
-- NEVER introduce an ORM.
-- NEVER introduce another SQL query generator.
-- NEVER use an alternative PostgreSQL driver.
-- NEVER replace sqlc with manually implemented CRUD operations.
+- `db/queries/users.sql`: `GetUserCredentialsByEmail`, `CreateUser`
+- `db/queries/profile.sql`: `GetProfileByUserID`, `CreateProfile`, `UpdateProfile`, `UpdateProfileAvatar`, `DeleteProfile`
+
+Name new queries in that style: `GetUserByID`, `ListUsers`, `CreateUser`, `UpdateUser`, `DeleteUser`. Annotations are `:one`, `:many`, `:exec`, and `:execrows`.
+
+Write explicit column lists. Parameterize every value with `$1`, `$2`, and so on. Use `RETURNING` when the caller needs the written row. `CreateProfile` currently uses `RETURNING *`; prefer an explicit column list on new queries. Do not build SQL with `fmt.Sprintf` or user input.
 
 ---
 
-# 2. Database Directory Structure
+# 4. Schema
 
-Follow this directory structure:
+Migrations are numbered pairs:
 
 ```text
-/
-├── cmd/
-│   └── api/
-│       └── main.go
-│
-├── configs/
-│   └── base.go
-│
-├── internal/
-│   ├── handlers/
-│   ├── middleware/
-│   └── router/
-│
-├── db/
-│   ├── migrations/
-│   │   ├── 000001_create_users.up.sql
-│   │   ├── 000001_create_users.down.sql
-│   │   ├── 000002_create_roles.up.sql
-│   │   └── 000002_create_roles.down.sql
-│   │
-│   ├── queries/
-│   │   ├── users.sql
-│   │   ├── roles.sql
-│   │   └── permissions.sql
-│   │
-│   └── sqlc/
-│       ├── db.go
-│       ├── models.go
-│       └── users.sql.go
-│
-├── repository/
-│   ├── data_generator/
-│   ├── data_access_layer/
-│   └── data_layer_logic/
-│
-├── .env
-├── .env.example
-├── sqlc.yaml
-├── Makefile
-├── go.mod
-└── go.sum
+db/migrations/000001_create_users.up.sql
+db/migrations/000001_create_users.down.sql
 ```
 
-### Directory responsibilities
-
-**db/migrations/**
-- Contains versioned database schema migrations.
-- Contains table definitions, indexes, constraints, and schema changes.
-- Contains no application business logic.
-
-**db/queries/**
-- Contains all handwritten SQL queries.
-- Organizes queries by entity or business concern.
-- Is the source of truth for sqlc query generation.
-
-**db/sqlc/**
-- Contains only sqlc-generated code.
-- Must never contain manually implemented database methods.
-- Must never be manually edited.
-
-**repository/data_access_layer/**
-- Contains thin database access implementations.
-- Uses sqlc-generated queries.
-- Manages database transactions and database errors.
-- Does not contain HTTP functionality.
-
-**repository/data_layer_logic/**
-- Contains business logic and use cases.
-- Coordinates repository operations.
-- Implements business validation and workflows.
-- Does not contain SQL statements.
-
-**repository/data_generator/**
-- Contains seed generators, fixtures, and test data builders.
-- Must not be used directly by production request handlers.
-
-Do not create alternative database directories or parallel repository architectures.
-
----
-
-# 3. Strict Dependency Direction
-
-The database architecture MUST follow this direction:
-
-```text
-Gin Handlers
-     |
-     v
-Data Layer Logic
-     |
-     v
-Data Access Layer
-     |
-     v
-sqlc Generated Queries
-     |
-     v
-pgxpool / pgx.Tx
-     |
-     v
-PostgreSQL
-```
-
-### Rules
-
-- Handlers must never execute SQL.
-- Handlers must never access pgxpool directly.
-- Business logic must never contain SQL statements.
-- Data access must never import Gin.
-- sqlc-generated code must never depend on application business logic.
-- Database operations must go through the data access layer.
-- Transactions must be coordinated without bypassing the repository architecture.
-
-Do not reverse dependencies or introduce circular imports.
-
----
-
-# 4. PostgreSQL Connection Management
-
-Use `pgxpool.Pool` as the single shared connection pool for each database.
-
-### Mandatory rules
-
-- Initialize the pool during application startup.
-- Inject the pool into repository constructors.
-- Reuse the same pool throughout the application.
-- Never create a new pool for each HTTP request.
-- Never open unmanaged connections for normal database operations.
-- Configure connection limits.
-- Configure maximum connection lifetime.
-- Configure maximum connection idle time.
-- Configure connection acquisition timeout.
-- Verify connectivity during application startup.
-- Close the pool gracefully during shutdown.
-- Use application context for database operations.
-
-### Example connection initialization
-
-```go
-package database
-
-import (
-    "context"
-    "fmt"
-    "time"
-
-    "github.com/jackc/pgx/v5/pgxpool"
-)
-
-func NewPool(
-    ctx context.Context,
-    databaseURL string,
-) (*pgxpool.Pool, error) {
-    config, err := pgxpool.ParseConfig(databaseURL)
-    if err != nil {
-        return nil, fmt.Errorf("parse database config: %w", err)
-    }
-
-    config.MaxConns = 20
-    config.MinConns = 2
-    config.MaxConnLifetime = time.Hour
-    config.MaxConnIdleTime = 30 * time.Minute
-    config.HealthCheckPeriod = time.Minute
-
-    pool, err := pgxpool.NewWithConfig(ctx, config)
-    if err != nil {
-        return nil, fmt.Errorf("create database pool: %w", err)
-    }
-
-    pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-    defer cancel()
-
-    if err := pool.Ping(pingCtx); err != nil {
-        pool.Close()
-        return nil, fmt.Errorf("ping database: %w", err)
-    }
-
-    return pool, nil
-}
-```
-
-The example pool values are defaults only. Adjust them according to database capacity, workload, and deployment configuration.
-
-### Configuration
-
-All connection settings must come from `configs/base.go` and environment variables.
-
-Never hardcode production DSNs, passwords, or connection settings in application code.
-
----
-
-# 5. sqlc Configuration
-
-Use sqlc with PostgreSQL and pgx/v5.
-
-Example `sqlc.yaml`:
-
-```yaml
-version: "2"
-
-sql:
-  - engine: "postgresql"
-    queries: "db/queries"
-    schema: "db/migrations"
-
-    gen:
-      go:
-        package: "sqlc"
-        out: "db/sqlc"
-        sql_package: "pgx/v5"
-
-        emit_json_tags: true
-        emit_empty_slices: true
-        emit_interface: true
-        emit_pointers_for_null_types: true
-        emit_enum_valid_method: true
-        emit_all_enum_values: true
-        emit_prepared_queries: false
-```
-
-### sqlc rules
-
-- Use the PostgreSQL engine.
-- Use the pgx/v5 SQL package.
-- Keep generated output in `db/sqlc/`.
-- Use generated parameter structs.
-- Use generated models.
-- Use generated query interfaces where appropriate.
-- Never manually implement methods already generated by sqlc.
-- Never manually modify generated files.
-- Regenerate code after query or schema changes.
-- Pin and consistently use the project's sqlc version.
-
-### Required workflow
+Create them with:
 
 ```bash
-sqlc generate
+make migrate-create name=create_users
+make migrate-up
+make migrate-down
 ```
 
-Never manually patch generated code to fix a query or type problem. Fix the SQL or sqlc configuration and regenerate.
+`migrate-up` and `migrate-down` use `DB_URL` from the environment loaded by the Makefile. Apply migrations as an explicit command. Do not run them from `app.Run`.
+
+Do not change a migration that has already been applied. Add the next number instead.
+
+Current tables:
+
+- `users`: `BIGINT GENERATED ALWAYS AS IDENTITY` primary key, unique `username` and `email`, `password_hash`, `is_active`, `created_at`, `updated_at`.
+- `profiles`: primary key `user_id` references `users(id)` `ON DELETE CASCADE`, nullable name and bio, avatar metadata with check constraints, timestamps.
+
+Use `TIMESTAMPTZ` for timestamps, `BOOLEAN` for flags, `TEXT` or sized `VARCHAR` for strings, and `BIGINT` for identity keys. Keep integrity in primary keys, foreign keys, unique constraints, `NOT NULL`, and `CHECK`.
 
 ---
 
-# 6. SQL Query Conventions
+# 5. Repository mapping
 
-All application SQL MUST be stored in:
-
-```text
-db/queries/
-```
-
-Organize files by entity or business concern.
-
-Example:
-
-```text
-db/queries/
-├── users.sql
-├── roles.sql
-├── permissions.sql
-├── products.sql
-└── orders.sql
-```
-
-### Naming conventions
-
-Use descriptive operation names:
-
-```sql
-GetUserByID
-GetUserByEmail
-ListUsers
-CreateUser
-UpdateUser
-DeleteUser
-CountUsers
-ExistsUser
-```
-
-### Query annotations
-
-Use the correct sqlc annotations:
-
-| Annotation | Purpose |
-|---|---|
-| `:one` | Returns one row |
-| `:many` | Returns multiple rows |
-| `:exec` | Executes without returning rows |
-| `:execrows` | Returns affected row count |
-| `:execlastid` | Returns last inserted ID where supported |
-
-### Example queries
-
-```sql
--- name: GetUserByID :one
-SELECT
-    id,
-    username,
-    email,
-    created_at,
-    updated_at
-FROM users
-WHERE id = $1
-LIMIT 1;
-
--- name: GetUserByEmail :one
-SELECT
-    id,
-    username,
-    email,
-    created_at
-FROM users
-WHERE email = $1
-LIMIT 1;
-
--- name: ListUsers :many
-SELECT
-    id,
-    username,
-    email,
-    created_at
-FROM users
-ORDER BY created_at DESC, id DESC
-LIMIT $1 OFFSET $2;
-
--- name: CreateUser :one
-INSERT INTO users (
-    username,
-    email
-)
-VALUES ($1, $2)
-RETURNING
-    id,
-    username,
-    email,
-    created_at;
-
--- name: UpdateUser :one
-UPDATE users
-SET
-    username = $2,
-    email = $3,
-    updated_at = NOW()
-WHERE id = $1
-RETURNING
-    id,
-    username,
-    email,
-    updated_at;
-
--- name: DeleteUser :execrows
-DELETE FROM users
-WHERE id = $1;
-```
-
-### Mandatory SQL practices
-
-- Prefer explicit column selection.
-- Always parameterize values.
-- Use PostgreSQL positional parameters.
-- Avoid `SELECT *` in production queries.
-- Use `RETURNING` when the affected record is required.
-- Use database constraints for data integrity.
-- Avoid unnecessary database round trips.
-- Avoid duplicate queries.
-- Keep queries focused and readable.
-- Use deterministic ordering for pagination.
-- Avoid N+1 query patterns.
-- Never construct SQL using user input.
-- Never put SQL strings in business logic.
-
----
-
-# 7. Database Schema Design
-
-Use PostgreSQL-native data types appropriately.
-
-### General conventions
-
-- Use `BIGINT` or `UUID` for primary keys according to project requirements.
-- Use `TIMESTAMPTZ` for timestamps representing real-world points in time.
-- Use `BOOLEAN` for boolean values.
-- Use `NUMERIC` for exact decimal values such as financial amounts.
-- Use `TEXT` or appropriately sized `VARCHAR` for strings.
-- Use `JSONB` when structured JSON storage is genuinely required.
-- Use `BYTEA` only when binary storage in PostgreSQL is appropriate.
-- Avoid unnecessary nullable columns.
-- Use meaningful column names.
-- Use consistent naming conventions.
-
-### Constraints
-
-Prefer database-level integrity constraints:
-
-- PRIMARY KEY
-- FOREIGN KEY
-- UNIQUE
-- NOT NULL
-- CHECK
-- DEFAULT
-
-Never rely exclusively on application validation for data integrity.
-
-### Relationships
-
-- Use foreign keys for required relational integrity.
-- Define appropriate deletion and update behavior.
-- Avoid unnecessary cascade deletion.
-- Add indexes to frequently queried foreign keys when justified.
-
-### Timestamps
-
-Prefer:
-
-```sql
-created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-```
-
-Update `updated_at` explicitly in update queries or use a properly designed database trigger.
-
----
-
-# 8. Database Migrations
-
-All schema changes must use version-controlled SQL migrations.
-
-Directory:
-
-```text
-db/migrations/
-```
-
-Naming convention:
-
-```text
-000001_create_users.up.sql
-000001_create_users.down.sql
-000002_create_roles.up.sql
-000002_create_roles.down.sql
-```
-
-### Migration rules
-
-- Every schema change must have a migration.
-- Never change production schemas manually.
-- Never modify an already-applied migration.
-- Create a new migration for every subsequent schema change.
-- Provide rollback migrations where practical.
-- Keep migrations independent and understandable.
-- Never put application business logic in migrations.
-- Avoid destructive changes without a data migration plan.
-- Consider locking and downtime when changing large tables.
-- Review indexes and constraints before applying migrations.
-
-### Example migration
-
-`000001_create_users.up.sql`
-
-```sql
-CREATE TABLE users (
-    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    username VARCHAR(100) NOT NULL UNIQUE,
-    email VARCHAR(255) NOT NULL UNIQUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE INDEX idx_users_created_at
-ON users (created_at DESC);
-```
-
-`000001_create_users.down.sql`
-
-```sql
-DROP TABLE IF EXISTS users;
-```
-
-### Important
-
-Never automatically execute schema creation or destructive migrations during normal application startup.
-
-Migrations must be an explicit deployment or development operation.
-
----
-
-# 9. Transaction Management
-
-Use native pgx transactions.
-
-Transactions are required for multiple dependent database operations that must succeed or fail together.
-
-### Rules
-
-- Use `pgx.Tx`.
-- Pass context to every transaction operation.
-- Always commit successful transactions.
-- Always rollback unfinished transactions.
-- Keep transactions short.
-- Avoid external API calls inside transactions.
-- Use the same transaction for all operations in one atomic workflow.
-- Handle commit and rollback errors appropriately.
-- Use the appropriate isolation level when required.
-- Implement retry logic for serialization failures and deadlocks only when the operation is safe to retry.
-
-### Transaction-aware sqlc
-
-Use the generated `WithTx` method where provided by sqlc.
-
-Example:
+`dataaccesslayer.UserRepository` is the pattern:
 
 ```go
-func (r *UserRepository) CreateUserWithRole(
-    ctx context.Context,
-    user sqlc.CreateUserParams,
-    roleID int64,
-) error {
-    tx, err := r.pool.Begin(ctx)
-    if err != nil {
-        return fmt.Errorf("begin transaction: %w", err)
-    }
+func NewUserRepository(queries *sqlc.Queries) *UserRepository
 
-    defer tx.Rollback(ctx)
-
-    queries := r.queries.WithTx(tx)
-
-    createdUser, err := queries.CreateUser(ctx, user)
-    if err != nil {
-        return fmt.Errorf("create user: %w", err)
-    }
-
-    err = queries.AssignUserRole(ctx, sqlc.AssignUserRoleParams{
-        UserID: createdUser.ID,
-        RoleID: roleID,
-    })
-    if err != nil {
-        return fmt.Errorf("assign user role: %w", err)
-    }
-
-    if err := tx.Commit(ctx); err != nil {
-        return fmt.Errorf("commit transaction: %w", err)
-    }
-
-    return nil
-}
+func (r *UserRepository) GetUserByID(ctx context.Context, id int64) (*auth.User, error)
 ```
 
-Do not create a new connection or independent query instance that executes outside the transaction for operations belonging to the same atomic workflow.
+Map `pgtype.Timestamptz` to `time.Time` at this boundary. Return `internal/entity` types, not `sqlc` row structs. Wrap database errors with `%w`. Use `errors.Is(err, pgx.ErrNoRows)` for a missing row and map it to an error from `internal/entity/base` when the caller needs a not-found result. Use `github.com/jackc/pgx/v5/pgconn` `PgError` codes (`23505`, `23503`, `23514`) for constraint failures. Do not return raw PostgreSQL errors from handlers.
+
+`password_hash` stays inside the repository and sqlc models. Do not put it on `auth.User` or on an API response.
+
+For a multi-statement write, begin a `pgx.Tx` with the shared pool, call `queries.WithTx(tx)`, and roll back on failure. Keep the transaction inside the repository method. Do not hold it across an HTTP call.
 
 ---
 
-# 10. Repository Implementation
+# 6. Queries and indexes
 
-Use the existing repository architecture.
+List methods take a limit. The existing schema has `idx_users_created_at`. Add an index for a filter or join that the new query actually uses. Order list queries deterministically.
 
-### Data access layer
-
-Responsibilities:
-
-- Execute generated sqlc queries.
-- Manage transaction boundaries.
-- Handle database-specific errors.
-- Return database results.
-- Expose methods with context.Context.
-- Keep database operations isolated from HTTP.
-
-Example:
-
-```go
-type UserRepository struct {
-    pool    *pgxpool.Pool
-    queries *sqlc.Queries
-}
-
-func NewUserRepository(
-    pool *pgxpool.Pool,
-) *UserRepository {
-    return &UserRepository{
-        pool:    pool,
-        queries: sqlc.New(pool),
-    }
-}
-```
-
-### Data layer logic
-
-Responsibilities:
-
-- Implement business rules.
-- Coordinate repository operations.
-- Perform business validation.
-- Manage use cases.
-- Return meaningful application errors.
-
-### Important
-
-Do not create unnecessary repository interfaces for every generated query.
-
-Use interfaces at meaningful application boundaries, especially when they improve testability or isolate dependencies.
+`SELECT` lists in production queries name their columns. Do not concatenate user-controlled sort fields into SQL. Whitelist them in Go and use a fixed `ORDER BY` in the query.
 
 ---
 
-# 11. Error Handling
+# 7. Tests
 
-Use consistent error handling throughout database operations.
+Repository behavior that depends on PostgreSQL needs a real PostgreSQL database, isolated from production. Do not point tests at the development DSN by default. `make test` does not start a database.
 
-### Mandatory rules
-
-- Always wrap errors with context using `%w`.
-- Never ignore database errors.
-- Distinguish missing records from actual database failures.
-- Handle unique constraint violations.
-- Handle foreign key violations.
-- Handle check constraint violations.
-- Handle connection failures.
-- Never expose raw database errors to API clients.
-
-### pgx error handling
-
-Use:
-
-```go
-errors.Is(err, pgx.ErrNoRows)
-```
-
-For PostgreSQL-specific errors:
-
-```go
-var pgErr *pgconn.PgError
-
-if errors.As(err, &pgErr) {
-    switch pgErr.Code {
-    case "23505":
-        // Unique violation
-    case "23503":
-        // Foreign key violation
-    case "23514":
-        // Check constraint violation
-    }
-}
-```
-
-Use PostgreSQL SQLSTATE codes instead of parsing error message strings.
-
-Map database errors to application-level errors before passing them to HTTP handlers.
-
----
-
-# 12. Pagination and Filtering
-
-Every potentially large list endpoint must implement pagination.
-
-### Rules
-
-- Never return unlimited database records.
-- Set a reasonable default page size.
-- Enforce a maximum page size.
-- Validate pagination parameters.
-- Use deterministic sorting.
-- Whitelist allowed sort columns.
-- Parameterize all values.
-- Avoid unrestricted dynamic SQL.
-
-### Pagination strategy
-
-Use offset pagination for small or moderate datasets when appropriate.
-
-Prefer cursor/keyset pagination for large datasets and frequently changing tables.
-
-Example keyset pagination:
-
-```sql
--- name: ListUsersAfterID :many
-SELECT
-    id,
-    username,
-    email,
-    created_at
-FROM users
-WHERE id > $1
-ORDER BY id
-LIMIT $2;
-```
-
-Do not assume offset pagination is efficient for very large offsets.
-
----
-
-# 13. Database Performance
-
-Performance must be considered when designing every new database feature.
-
-### Mandatory practices
-
-- Analyze frequently executed queries.
-- Use `EXPLAIN ANALYZE` when investigating query performance.
-- Avoid unnecessary joins.
-- Avoid N+1 queries.
-- Avoid full-table scans when an appropriate index can improve the query.
-- Avoid unnecessary database round trips.
-- Use batch operations for bulk data.
-- Use prepared statements only when their benefits and compatibility are understood.
-- Use appropriate pool sizing.
-- Monitor connection pool utilization.
-- Monitor query latency.
-- Avoid returning unnecessary columns.
-- Avoid loading large datasets into application memory.
-
-### PostgreSQL features
-
-Use native PostgreSQL functionality where appropriate:
-
-- JSONB
-- CTEs
-- Window functions
-- Partial indexes
-- Composite indexes
-- GIN indexes
-- GiST indexes
-- UPSERT (`ON CONFLICT`)
-- COPY protocol
-- Array operations
-- Materialized views
-
-Do not introduce advanced database features without a clear requirement.
-
-### Indexing
-
-- Index columns used frequently in filters and joins.
-- Consider composite indexes for multi-column filtering.
-- Consider partial indexes for selective queries.
-- Avoid redundant indexes.
-- Consider write overhead and storage costs.
-- Validate index effectiveness with execution plans.
-
-Never add an index simply because a column exists.
-
----
-
-# 14. Bulk Operations
-
-For large inserts, updates, or imports:
-
-- Prefer batch operations over individual queries in loops.
-- Use pgx batch functionality where appropriate.
-- Consider PostgreSQL COPY for high-volume ingestion.
-- Use transactions when atomicity is required.
-- Process large datasets in controlled batches.
-- Avoid keeping large amounts of data in memory.
-- Use appropriate conflict handling.
-- Measure performance before adding unnecessary complexity.
-
-Do not use individual INSERT operations in a loop for large bulk workloads when a batch or COPY operation is more appropriate.
-
----
-
-# 15. Database Security
-
-Security is mandatory.
-
-### Credentials
-
-- Never hardcode database credentials.
-- Never commit `.env` files containing secrets.
-- Keep credentials in environment configuration.
-- Use `.env.example` with placeholders.
-- Use secure secret management in production.
-
-### SQL security
-
-- Always use parameterized SQL.
-- Never concatenate user-provided values into SQL.
-- Never trust user-provided column names.
-- Whitelist dynamic sorting fields.
-- Whitelist dynamic filtering fields.
-- Never execute arbitrary user-provided SQL.
-
-### Database permissions
-
-- Use least-privilege database users.
-- Separate application and migration permissions when practical.
-- Avoid running the application as a PostgreSQL superuser.
-- Use TLS where required.
-- Do not expose PostgreSQL publicly without appropriate network controls.
-
-### Logging
-
-- Never log passwords.
-- Never log connection strings containing credentials.
-- Avoid logging sensitive personal information.
-- Never expose internal PostgreSQL error details to API clients.
-
----
-
-# 16. Testing
-
-Database code must be testable.
-
-### Unit testing
-
-Test:
-
-- Business logic.
-- Input validation.
-- Application-level error handling.
-- Repository orchestration.
-- Transaction workflows.
-
-Use small interfaces or dependency injection where useful.
-
-### Integration testing
-
-Use a real PostgreSQL instance or PostgreSQL Testcontainers.
-
-Test:
-
-- Query correctness.
-- Insert and update behavior.
-- Delete behavior.
-- Constraints.
-- Foreign keys.
-- Transactions.
-- Rollbacks.
-- Pagination.
-- Concurrent operations.
-- Migration correctness.
-
-### Testing rules
-
-- Never run integration tests against production.
-- Isolate test databases.
-- Clean up test data.
-- Avoid tests that depend on execution order.
-- Use deterministic test fixtures.
-- Run `go test ./...` before completing a database-related task.
-
-Do not assume SQLite is a valid substitute for PostgreSQL integration tests. PostgreSQL-specific SQL and behavior must be tested against PostgreSQL.
-
----
-
-# 17. Database Observability
-
-Implement database observability when appropriate.
-
-Monitor:
-
-- Active connections.
-- Idle connections.
-- Acquired connections.
-- Waiting requests.
-- Connection acquisition latency.
-- Query execution latency.
-- Query errors.
-- Transaction duration.
-- Slow queries.
-- Database availability.
-
-Use `pgxpool.Stat()` for connection pool statistics.
-
-Use structured logging and avoid logging sensitive query parameters.
-
-Do not add a heavy monitoring dependency when existing application observability infrastructure already provides the required functionality.
-
----
-
-# 18. Strictly Forbidden Practices
-
-The following practices are prohibited unless the user explicitly authorizes an exception.
-
-## ORM prohibition
-
-NEVER use:
-
-- GORM
-- Ent
-- Bun ORM
-- Beego ORM
-- Any other ORM
-
-NEVER introduce:
-
-- ORM models.
-- ORM relationships.
-- ORM auto-migrations.
-- ORM query builders.
-- ORM-based CRUD operations.
-
-## Driver prohibition
-
-NEVER use:
-
-- `database/sql`
-- `github.com/lib/pq`
-- `github.com/jmoiron/sqlx`
-- Alternative PostgreSQL drivers.
-
-Use only pgx/v5 for PostgreSQL connectivity.
-
-## Query prohibition
-
-NEVER:
-
-- Write SQL inside Gin handlers.
-- Write SQL inside business logic.
-- Construct SQL using string concatenation.
-- Use `fmt.Sprintf` to build SQL queries.
-- Bypass sqlc for ordinary CRUD operations.
-- Use reflection-based database access.
-- Use unparameterized queries.
-- Use unlimited queries for large datasets.
-- Use `SELECT *` without justification.
-
-## Generated code prohibition
-
-NEVER:
-
-- Edit files inside `db/sqlc/`.
-- Manually create sqlc-generated methods.
-- Manually patch generated models.
-- Duplicate generated CRUD methods.
-- Commit manually modified generated code.
-
-## Architecture prohibition
-
-NEVER:
-
-- Access pgxpool from Gin handlers.
-- Call sqlc directly from handlers.
-- Put business logic in data access methods.
-- Import Gin into repository packages.
-- Create duplicate database layers.
-- Create a second configuration package.
-- Scatter database configuration across the application.
-
-## Transaction prohibition
-
-NEVER:
-
-- Ignore transaction errors.
-- Forget rollback handling.
-- Leave transactions unfinished.
-- Execute atomic operations outside their transaction.
-- Hold transactions open during external HTTP requests.
-
-## Dependency prohibition
-
-NEVER add these without explicit approval:
-
-- Another ORM.
-- Another SQL generator.
-- Another SQL query builder.
-- Another database driver.
-- Another database abstraction framework.
-
----
-
-# 19. Required Development Workflow
-
-Every new database feature MUST follow this sequence:
-
-1. Inspect the existing database schema.
-2. Inspect existing migrations.
-3. Inspect existing sqlc queries.
-4. Design the required PostgreSQL schema changes.
-5. Create versioned SQL migrations.
-6. Write SQL queries under `db/queries/`.
-7. Update `sqlc.yaml` only if necessary.
-8. Run `sqlc generate`.
-9. Implement methods in `repository/data_access_layer/`.
-10. Implement business logic in `repository/data_layer_logic/`.
-11. Implement Gin handlers and routes.
-12. Add appropriate tests.
-13. Run migrations against the development database when required.
-14. Run `go test ./...`.
-15. Review generated changes and ensure no unrelated files were modified.
-
-Never skip the sqlc generation step after changing SQL query definitions.
-
----
-
-# 20. Makefile Commands
-
-Provide convenient database development commands.
-
-```makefile
-.PHONY: sqlc migrate-up migrate-down migrate-create test
-
-sqlc:
-	sqlc generate
-
-migrate-up:
-	migrate -path db/migrations -database "$(DATABASE_URL)" up
-
-migrate-down:
-	migrate -path db/migrations -database "$(DATABASE_URL)" down 1
-
-migrate-create:
-	migrate create -ext sql -dir db/migrations -seq $(name)
-
-test:
-	go test ./...
-```
-
-Use the migration tool already selected by the project. Do not introduce a second migration tool.
-
----
-
-# 21. AI Development Enforcement
-
-Before implementing any database-related task, the AI MUST:
-
-1. Read and follow this file.
-2. Inspect the existing database architecture.
-3. Reuse existing pgxpool instances.
-4. Reuse existing sqlc-generated query interfaces.
-5. Keep SQL in `db/queries/`.
-6. Regenerate sqlc code when required.
-7. Keep database access inside `data_access_layer`.
-8. Keep business logic inside `data_layer_logic`.
-9. Respect transaction boundaries.
-10. Follow existing naming and package conventions.
-
-### Conflict handling
-
-If a requested implementation conflicts with these rules:
-
-- Do not silently introduce an alternative technology.
-- Do not implement an ORM as a workaround.
-- Explain the conflict.
-- Propose a solution using the mandatory stack.
-- Ask for explicit approval before violating these rules.
-
-Do not create unnecessary abstractions or additional packages.
-
-Prefer simple, maintainable, type-safe implementations.
-
----
-
-# FINAL NON-NEGOTIABLE RULES
-
-1. PostgreSQL is the mandatory relational database.
-2. pgx/v5 is the mandatory PostgreSQL driver.
-3. pgxpool is the mandatory connection pool.
-4. sqlc is the mandatory SQL code generator.
-5. All SQL definitions belong in `db/queries/`.
-6. All schema changes belong in `db/migrations/`.
-7. Generated sqlc code belongs in `db/sqlc/`.
-8. Generated code must never be manually edited.
-9. Database access must go through `data_access_layer`.
-10. Business logic must go through `data_layer_logic`.
-11. Gin handlers must never access the database directly.
-12. No ORM, alternative driver, or query generator may be introduced without explicit approval.
-
-**DEFAULT IMPLEMENTATION: PostgreSQL + pgx/v5 + pgxpool + sqlc.**
-
-These rules take precedence over default AI coding preferences and must be followed for every database-related implementation.
+Pure mapping and error-branch tests can use a small interface or a stub query layer. Do not add SQLite as a stand-in for these queries.

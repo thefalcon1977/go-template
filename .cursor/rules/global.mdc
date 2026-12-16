@@ -1,1312 +1,174 @@
 ---
-description: Global Go project architecture, coding standards, Gin API, WebSocket, gRPC, PostgreSQL, sqlc, pgx, DAL, BLL, logging, configuration, security, and testing rules.
+description: Architecture and conventions that match this repository. Go, Gin, PostgreSQL, pgx, sqlc, zerolog, and the existing packages.
 alwaysApply: true
 ---
 
-# Go Template — Global Project Rules
+# Go Template — Project Rules
 
-These rules define the mandatory architecture, conventions, dependencies, and development practices for this Go project.
+Follow the code that is already in this repository. Inspect the existing package before adding a new type, constructor, or directory.
 
-Follow them for all new code, modifications, refactoring, and bug fixes.
-
-**IMPORTANT:** Before creating new files, inspect the existing project structure. Reuse existing packages, configurations, structs, interfaces, middleware, and utilities. Do not duplicate or replace existing functionality unnecessarily.
+Module path: `github.com/thefalcon1977/go-template`.
 
 ---
 
-# 1. Technology Stack
+# 1. Stack
 
-Use the following technologies as the project's standard stack.
-
-| Responsibility | Technology |
+| Responsibility | Use |
 |---|---|
-| Language | Go (Golang) |  
-| Module management | Go Modules |
-| HTTP framework | Gin |
-| WebSocket | Existing project WebSocket implementation |
-| RPC framework | gRPC |
+| Language | Go 1.27 |
+| HTTP | `github.com/gin-gonic/gin` |
 | Database | PostgreSQL |
-| PostgreSQL driver | pgx/v5 |
-| Connection pool | pgxpool |
-| SQL generation | sqlc |
-| Database migrations | Versioned SQL migrations |
-| Logging | `log/slog` |
-| Configuration | Existing `configs` packages |
-| Environment variables | `.env` / deployment environment |
-| Validation | Existing validation utilities or a lightweight validator |
-| Testing | Go testing package |
-| API documentation | Existing OpenAPI/Swagger setup, if present |
+| Driver and pool | `github.com/jackc/pgx/v5` and `pgxpool` |
+| SQL | sqlc, config file `sqlc.yml` |
+| Migrations | `golang-migrate`, SQL files in `db/migrations` |
+| Logging | `pkg/logger` (`github.com/rs/zerolog`) |
+| Configuration | `configs.Load()` in `configs/configs.go` |
+| Environment files | `.env` locally, `.env.example` committed |
+| Tokens | `pkg/jwt` (`github.com/golang-jwt/jwt/v5`) |
+| Tests | `testing` and `github.com/stretchr/testify` |
+| Commands | `Makefile` and `cmd/app` |
 
-### Mandatory dependencies
-
-- `github.com/gin-gonic/gin`
-- `github.com/jackc/pgx/v5`
-- `github.com/sqlc-dev/sqlc`
-- `google.golang.org/grpc`
-
-Use the existing WebSocket implementation and dependencies. Do not introduce another WebSocket library when the project already has a suitable implementation.
-
-### Strict technology rules
-
-- ALWAYS use Go modules.
-- ALWAYS use Gin for HTTP handlers.
-- ALWAYS use gRPC for RPC functionality.
-- ALWAYS reuse the existing WebSocket implementation.
-- ALWAYS use PostgreSQL with pgx/v5 and pgxpool.
-- ALWAYS use sqlc for database query generation.
-- ALWAYS use structured logging.
-- ALWAYS use the existing configuration architecture.
-- NEVER introduce an ORM.
-- NEVER introduce another SQL query generator.
-- NEVER introduce unnecessary frameworks or dependencies.
-- NEVER replace existing project infrastructure without explicit approval.
+Do not add an ORM, a second HTTP framework, a second logger, a second config loader, or a Cobra CLI. This repository has no WebSocket server and no gRPC service. Do not add either unless the change explicitly asks for it.
 
 ---
 
-# 2. Existing Project Structure
-
-The existing project structure is the source of truth.
-
-The project already contains API, WebSocket, gRPC, configuration, environment, and repository components.
-
-**Preserve these existing components and their paths. Do not rename, move, recreate, or duplicate them without an explicit requirement.**
-
-The following is a conceptual reference structure, not an instruction to reorganize an existing repository.
+# 2. Layout
 
 ```text
-/
-├── cmd/
-│   └── api/
-│       └── main.go
-│
-├── configs/
-│   └── base.go
-│
-├── internal/
-│   ├── api/                    # Existing HTTP API module
-│   ├── websocket/              # Existing WebSocket module
-│   ├── grpc/                   # Existing gRPC module
-│   ├── middleware/
-│   └── router/
-│
-├── repository/
-│   ├── data_generator/
-│   ├── data_access_layer/       # DAL
-│   └── data_layer_logic/        # BLL
-│
-├── db/
-│   ├── migrations/
-│   ├── queries/
-│   └── sqlc/
-│
-├── pkg/                        # Reusable packages, when necessary
-│
-├── .env
-├── .env.example
-├── sqlc.yaml
-├── Makefile
-├── go.mod
-└── go.sum
-```
-
-### Directory rules
-
-- Preserve the current API directory and its existing implementation.
-- Preserve the current WebSocket directory and its existing implementation.
-- Preserve the current gRPC directory and its existing implementation.
-- Reuse existing project structs instead of creating duplicate models.
-- Reuse existing configuration and settings packages.
-- Keep DAL and BLL responsibilities separate.
-- Keep database migrations, SQL queries, and generated code separate.
-- Do not create parallel directories such as `database/`, `db_layer/`, `orm/`, or another repository implementation.
-- Do not introduce `pkg/` or `internal/` duplicates when equivalent packages already exist.
-
-Before deciding where a new file belongs, inspect the current repository.
-
----
-
-# 3. Application Architecture
-
-Use a layered architecture with clear dependency boundaries.
-
-```text
-                 APPLICATION
-                      |
-          +-----------+-----------+
-          |           |           |
-          v           v           v
-        API       WebSocket      gRPC
-          |           |           |
-          +-----------+-----------+
-                      |
-                      v
-                     BLL
-            Business Logic Layer
-                      |
-                      v
-                     DAL
-             Data Access Layer
-                      |
-                      v
-               sqlc Generated
-                      |
-                      v
-                pgx / pgxpool
-                      |
-                      v
-                 PostgreSQL
-```
-
-### Architectural responsibilities
-
-**Transport Layer**
-- HTTP API, WebSocket, and gRPC.
-- Request and message parsing.
-- Authentication and authorization integration.
-- Input validation.
-- Transport-specific error responses.
-- Calling BLL methods.
-- No direct database access.
-
-**BLL — Business Logic Layer**
-- Business rules and use cases.
-- Application-level validation.
-- Multi-step workflows.
-- Coordination of data access.
-- Application-level error handling.
-- No HTTP, WebSocket, or gRPC dependencies.
-- No SQL statements or database-driver operations.
-
-**DAL — Data Access Layer**
-- Database operations.
-- Calling sqlc-generated queries.
-- Transaction implementation.
-- Database-specific error handling.
-- Mapping database results when necessary.
-- No business rules.
-- No transport-specific dependencies.
-
-**sqlc**
-- Generates type-safe Go database methods from SQL.
-- Provides generated models and query interfaces.
-- Must never be manually modified.
-
-### Mandatory dependency direction
-
-```text
-API -----------+
-               |
-WebSocket -----+----> BLL ----> DAL ----> sqlc ----> pgx
-               |
-gRPC ----------+
-```
-
-Rules:
-
-- All transports must use BLL.
-- BLL must not import transport packages.
-- DAL must not import BLL or transport packages.
-- sqlc-generated packages must not import application layers.
-- Lower layers must not depend on higher layers.
-- Do not create circular dependencies.
-
----
-
-# 4. DAL — Data Access Layer
-
-The DAL is the only application layer responsible for database access.
-
-Location:
-
-```text
-repository/data_access_layer/
-```
-
-### Responsibilities
-
-- Execute sqlc-generated queries.
-- Access PostgreSQL through pgx.
-- Manage database transactions.
-- Handle database-specific errors.
-- Return meaningful results.
-- Expose methods that can be consumed by BLL.
-- Use context.Context for database operations.
-
-### Rules
-
-- Use sqlc-generated methods for database queries.
-- Use pgxpool for normal database operations.
-- Use pgx.Tx for transactions.
-- Keep methods focused on data access.
-- Wrap errors with useful context.
-- Reuse shared database connections.
-- Return errors instead of hiding them.
-- Use interfaces only where they provide meaningful abstraction or testability.
-
-### Prohibited practices
-
-- DO NOT implement business logic in DAL.
-- DO NOT import Gin, gRPC, or WebSocket packages.
-- DO NOT return HTTP status codes.
-- DO NOT construct HTTP responses.
-- DO NOT execute SQL strings directly when the operation belongs in sqlc.
-- DO NOT access environment variables.
-- DO NOT create new connection pools per operation.
-- DO NOT duplicate generated sqlc methods.
-
----
-
-# 5. BLL — Business Logic Layer
-
-The BLL is responsible for application behavior and business rules.
-
-Location:
-
-```text
-repository/data_layer_logic/
-```
-
-### Responsibilities
-
-- Implement business requirements.
-- Coordinate DAL operations.
-- Perform business validation.
-- Handle workflows involving multiple database operations.
-- Define application-level errors.
-- Coordinate transactional use cases through DAL.
-- Provide reusable functionality for API, WebSocket, and gRPC.
-
-### Rules
-
-- Keep business logic independent of transports.
-- Use context.Context in public methods.
-- Depend on DAL abstractions.
-- Return meaningful application errors.
-- Keep methods small and testable.
-- Avoid duplicated logic across API, WebSocket, and gRPC.
-- Reuse existing domain/project structs where appropriate.
-
-### Prohibited practices
-
-- DO NOT import Gin.
-- DO NOT import gRPC transport handlers.
-- DO NOT import WebSocket transport handlers.
-- DO NOT write SQL queries.
-- DO NOT use pgxpool directly.
-- DO NOT access environment variables.
-- DO NOT return HTTP responses.
-- DO NOT depend on transport-specific request or response structures.
-
-**Important:** API, WebSocket, and gRPC must be able to use the same BLL functionality without duplicating business rules.
-
----
-
-# 6. Database Rules — PostgreSQL + pgx + sqlc
-
-The database technology stack is mandatory.
-
-| Responsibility | Required |
-|---|---|
-| Database | PostgreSQL |
-| Driver | pgx/v5 |
-| Connection pool | pgxpool |
-| Query generator | sqlc |
-| SQL files | db/queries/ |
-| Migrations | db/migrations/ |
-| Generated code | db/sqlc/ |
-
-### Mandatory dependencies
-
-```go
-github.com/jackc/pgx/v5
-github.com/sqlc-dev/sqlc
-```
-
-### Absolutely prohibited
-
-- GORM
-- Ent
-- Bun ORM
-- Beego ORM
-- sqlx
-- lib/pq
-- database/sql
-- Other ORMs
-- Other SQL query generators
-- Additional database abstraction frameworks
-- Unapproved query builders
-
-### Database rules
-
-- ALWAYS use pgx/v5.
-- ALWAYS use pgxpool.
-- ALWAYS use sqlc for application SQL queries.
-- ALWAYS keep SQL in `db/queries/`.
-- ALWAYS keep migrations in `db/migrations/`.
-- ALWAYS keep generated code in `db/sqlc/`.
-- NEVER modify generated sqlc files.
-- NEVER call database queries directly from handlers.
-- NEVER write SQL inside BLL.
-- NEVER concatenate user input into SQL.
-
-### Recommended sqlc configuration
-
-```yaml
-version: "2"
-
-sql:
-  - engine: "postgresql"
-    queries: "db/queries"
-    schema: "db/migrations"
-
-    gen:
-      go:
-        package: "sqlc"
-        out: "db/sqlc"
-        sql_package: "pgx/v5"
-        emit_json_tags: true
-        emit_empty_slices: true
-        emit_interface: true
-```
-
-### Query example
-
-```sql
--- name: GetUserByID :one
-SELECT
-    id,
-    username,
-    email,
-    created_at
-FROM users
-WHERE id = $1;
-
--- name: ListUsers :many
-SELECT
-    id,
-    username,
-    email,
-    created_at
-FROM users
-ORDER BY id
-LIMIT $1 OFFSET $2;
-
--- name: CreateUser :one
-INSERT INTO users (
-    username,
-    email
-)
-VALUES ($1, $2)
-RETURNING *;
-
--- name: UpdateUser :one
-UPDATE users
-SET
-    username = $2,
-    email = $3,
-    updated_at = NOW()
-WHERE id = $1
-RETURNING *;
-
--- name: DeleteUser :execrows
-DELETE FROM users
-WHERE id = $1;
-```
-
-### SQL best practices
-
-- Prefer explicit column selection over SELECT *.
-- Always use parameterized SQL.
-- Use meaningful query names.
-- Use pagination for list operations.
-- Use deterministic ordering.
-- Avoid N+1 queries.
-- Avoid unnecessary database round trips.
-- Use indexes based on actual query patterns.
-- Use foreign keys and constraints where appropriate.
-- Use PostgreSQL-native features when they provide a clear benefit.
-- Use batch operations for bulk data operations.
-- Use EXPLAIN ANALYZE for query performance investigations.
-
-### Generated code
-
-Run:
-
-```bash
-sqlc generate
-```
-
-Never manually edit:
-
-```text
+cmd/app/main.go
+configs/configs.go
+internal/app/app.go
+internal/controller/restapi/
+internal/controller/restapi/account/auth/v1/
+├── route.go
+├── handlers/
+├── request/
+└── response/
+internal/entity/account/auth/
+internal/entity/base/errors.go
+internal/repository/data_access_layer/
+internal/repository/data_layer_logic/
+internal/repository/data_generator/
+pkg/database/postgres.go
+pkg/logger/
+pkg/jwt/
+db/migrations/
+db/queries/
 db/sqlc/
+sqlc.yml
+Makefile
+.env.example
 ```
 
-Fix the SQL or configuration and regenerate instead.
+`internal/repository/data_layer_logic` and `internal/repository/data_generator` exist and are empty. Put business workflows in `data_layer_logic` and synthetic data builders in `data_generator` when that work is added. Do not create `internal/usecase`, a root `repository/`, `settings/`, or `configs/base.go`.
 
 ---
 
-# 7. Database Transactions
+# 3. Startup
 
-Use pgx transactions.
+`cmd/app/main.go` loads configuration, listens for `SIGINT` and `SIGTERM`, and calls `app.Run`. Process-level `log.Fatalf` stays in `main` for configuration failures and for the error returned by `Run`.
 
-### Rules
+`internal/app.Run` owns the process dependencies:
 
-- Use transactions for dependent multi-step database operations.
-- Use the same transaction for all operations in one atomic workflow.
-- Use sqlc transaction-aware query instances.
-- Always commit successful transactions.
-- Always rollback unfinished transactions.
-- Keep transactions short.
-- Pass context.Context to transaction operations.
-- Handle commit errors.
-- Avoid external HTTP calls while holding database transactions open.
-- Retry deadlocks or serialization failures only when the operation is safe to retry.
+1. `logger.New(cfg.Logger.Level, cfg.Logger.Format, cfg.Logger.Dir, "core")`
+2. `database.NewPool(ctx, cfg.Database)`
+3. `sqlc.New(pool)`
+4. Repository constructors
+5. `restapi.NewRouter`
+6. `http.Server` on `net.JoinHostPort(cfg.Server.Host, cfg.Server.Port)`
+7. Shutdown when `ctx` is canceled, with a 10 second timeout
 
-Use transaction-aware sqlc methods such as `WithTx(tx)` where available.
+Gin release mode is set in `internal/app` for `production` and `staging`. Server timeouts already set there are `ReadHeaderTimeout` 5s, `ReadTimeout` 15s, `WriteTimeout` 15s, and `IdleTimeout` 60s. Reuse that server instead of starting another one.
 
-Keep transaction infrastructure in DAL. BLL should coordinate business operations without depending directly on pgx.Tx.
+Do not open a database pool, load `.env`, or build the router inside a handler.
 
 ---
 
-# 8. Configuration Management
-
-The project already has:
-
-- `.env`
-- `.env.example`
-- `configs/`
-- `configs/base.go`
-
-These are the existing configuration sources and must be reused.
-
-### Single configuration source of truth
-
-`configs/base.go` is responsible for loading environment variables and mapping them into typed configuration structures.
-
-### Responsibilities
-
-**.env**
-- Local development environment configuration.
-- Contains local credentials and configuration values.
-- Must be excluded from Git.
-
-**.env.example**
-- Documents required environment variables.
-- Contains placeholders and safe defaults.
-- Must be committed.
-
-**configs/base.go**
-- Loads environment variables.
-- Loads `.env` for local development when available.
-- Maps values into typed structs.
-- Validates required configuration.
-- Provides the application's configuration to startup code.
-
-
-### Configuration rules
-
-- Load configuration once during application startup.
-- Validate configuration before starting services.
-- Inject configuration through constructors.
-- Do not read environment variables from handlers.
-- Do not read environment variables from DAL or BLL.
-- Do not create additional configuration loaders.
-- Do not hardcode DSNs, ports, credentials, or secrets.
-- Do not scatter configuration defaults across the project.
-- Update `.env.example` when adding a required configuration key.
-
-### Prohibited
-
-```go
-// DO NOT do this in handlers, DAL, BLL, or services.
-port := os.Getenv("PORT")
-```
-
-Instead, inject typed configuration:
-
-```go
-type Config struct {
-    Environment string
-    ServerPort  string
-    DatabaseURL string
-    LogLevel    string
-}
-```
-
-The example is illustrative. Reuse the existing configuration structs instead of creating duplicate ones.
-
----
-
-# 9. Logging — Mandatory Structured Logging
-
-All application components must use a consistent structured logger.
-
-**Default logger: Go standard library `log/slog`.**
-
-If the project already has a logging abstraction, reuse it. Do not introduce multiple logging frameworks.
-
-### Logging requirements
-
-- Initialize the logger once during application startup.
-- Configure log level from existing configuration.
-- Support appropriate output formats for development and production.
-- Use structured attributes.
-- Inject the logger into components through constructors.
-- Include request IDs and trace IDs where available.
-- Log errors with useful context.
-- Never log passwords, tokens, secrets, or sensitive payloads.
-- Avoid duplicate logging of the same error at every layer.
-- Never use printing statements as application logging.
-
-### Log levels
-
-| Level | Use |
-|---|---|
-| DEBUG | Development diagnostics and detailed troubleshooting |
-| INFO | Application startup, shutdown, and important lifecycle events |
-| WARN | Recoverable problems and unexpected conditions |
-| ERROR | Failed operations requiring attention |
-
-### Logger initialization
-
-Example:
-
-```go
-func NewLogger(cfg *Config) *slog.Logger {
-    level := new(slog.LevelVar)
-
-    switch strings.ToLower(cfg.LogLevel) {
-    case "debug":
-        level.Set(slog.LevelDebug)
-    case "warn":
-        level.Set(slog.LevelWarn)
-    case "error":
-        level.Set(slog.LevelError)
-    default:
-        level.Set(slog.LevelInfo)
-    }
-
-    options := &slog.HandlerOptions{
-        Level: level,
-    }
-
-    var handler slog.Handler
-
-    if cfg.Environment == "production" {
-        handler = slog.NewJSONHandler(os.Stdout, options)
-    } else {
-        handler = slog.NewTextHandler(os.Stdout, options)
-    }
-
-    return slog.New(handler)
-}
-```
-
-Adapt this example to the existing settings and logger initialization.
-
-### Constructor injection
-
-Example:
-
-```go
-type UserService struct {
-    dal    *dal.UserRepository
-    logger *slog.Logger
-}
-
-func NewUserService(
-    repository *dal.UserRepository,
-    logger *slog.Logger,
-) *UserService {
-    return &UserService{
-        dal:    repository,
-        logger: logger,
-    }
-}
-```
-
-### Logging example
-
-```go
-logger.Info(
-    "user created",
-    slog.Int64("user_id", userID),
-)
-
-logger.Error(
-    "failed to create user",
-    slog.Any("error", err),
-)
-```
-
-### Prohibited logging practices
-
-- DO NOT use `fmt.Println` for application logs.
-- DO NOT use `log.Println` for application logs.
-- DO NOT use `log.Fatal` inside reusable packages.
-- DO NOT log credentials or sensitive data.
-- DO NOT log full request bodies by default.
-- DO NOT log every database query in production.
-- DO NOT log the same error repeatedly in every layer.
-- DO NOT create a logger instance for every request.
-- DO NOT introduce zap, zerolog, or another logger unless explicitly requested or already established by the project.
-
-### Transport logging
-
-**Gin API**
-- Use logging middleware.
-- Capture request ID, method, path, status, latency, and errors.
-- Avoid logging sensitive query parameters or request bodies.
-
-**WebSocket**
-- Log connection establishment and termination.
-- Log abnormal disconnections and unexpected failures.
-- Avoid logging every message unless explicitly required for diagnostics.
-
-**gRPC**
-- Use unary and stream interceptors for request logging.
-- Capture method, duration, status, and request identifiers.
-- Avoid logging sensitive message contents.
-
----
-
-# 10. HTTP API — Gin
-
-Keep the existing API structure and router implementation.
-
-### Handler responsibilities
-
-- Parse requests.
-- Validate request data.
-- Extract authentication information.
-- Call BLL methods.
-- Map application results to HTTP responses.
-- Map application errors to HTTP status codes.
-
-### Rules
-
-- Keep handlers thin.
-- Use context.Context from the Gin request.
-- Use consistent JSON responses.
-- Use appropriate HTTP methods and status codes.
-- Validate all external input.
-- Do not duplicate business logic across handlers.
-- Use middleware for cross-cutting concerns.
-- Register routes in the existing router/setup package.
-- Keep authentication and authorization separate from business logic.
-
-### Request and response structures
-
-- Use existing project structs where appropriate.
-- Keep API request and response DTOs separate from database-generated models.
-- Do not expose internal database models directly unless explicitly appropriate.
-- Avoid adding duplicate structs that represent the same data.
-- Use JSON tags consistently.
-- Validate required fields and input formats.
-
-### Error handling
-
-Use a consistent error response format.
-
-Example:
-
-```json
-{
-  "success": false,
-  "message": "User not found",
-  "error": {
-    "code": "USER_NOT_FOUND"
-  }
-}
-```
-
-Do not expose stack traces, SQL errors, database credentials, or internal infrastructure details.
-
----
-
-# 11. WebSocket
-
-Preserve and reuse the existing WebSocket implementation.
-
-### Architecture
+# 4. Dependency direction
 
 ```text
-WebSocket Connection
-        |
-        v
-Message Parsing
-        |
-        v
-Validation
-        |
-        v
-BLL
-        |
-        v
-DAL (when required)
+cmd/app
+  -> configs.Load
+  -> internal/app.Run
+       -> pkg/logger
+       -> pkg/database
+       -> db/sqlc
+       -> internal/repository/data_access_layer
+       -> internal/controller/restapi
+            -> handlers
+            -> request / response
 ```
 
-### Rules
+Handlers and repositories must not import `cmd/app`. Repositories must not import Gin. `db/sqlc` must not import application packages. `internal/entity` must not import Gin, sqlc, or pgx.
 
-- Keep WebSocket transport logic separate from business logic.
-- Reuse BLL methods.
-- Authenticate connections where required.
-- Validate all incoming messages.
-- Define consistent message formats.
-- Handle connection timeouts and disconnections.
-- Set read and write deadlines.
-- Manage goroutine lifecycles.
-- Limit message sizes.
-- Validate allowed origins.
-- Prevent concurrent writes when the WebSocket implementation requires a single writer.
-- Handle unexpected disconnects safely.
-- Close connections and release resources properly.
-- Do not share Gin context between goroutines.
-- Do not access the database directly from WebSocket handlers.
-
-### Prohibited
-
-- Duplicating business rules in WebSocket handlers.
-- Creating uncontrolled goroutines.
-- Ignoring connection errors.
-- Allowing unlimited message sizes.
-- Logging sensitive message contents.
-- Creating database connections per WebSocket connection.
+The current user handler calls `dataaccesslayer.UserRepository` directly. Keep that shape for a single repository read. Put multi-step business rules in `internal/repository/data_layer_logic` and call that package from the handler. Do not put SQL in handlers or in `data_layer_logic`.
 
 ---
 
-# 12. gRPC
+# 5. Configuration
 
-Preserve the existing gRPC implementation and generated protobuf structures.
+`configs.Config` is the only configuration struct. `configs.Load` reads `.env` when the file exists, then parses the process environment with `github.com/caarlos0/env/v11`.
 
-### Architecture
+Loaded fields:
 
-```text
-gRPC Client
-     |
-     v
-gRPC Handler / Service
-     |
-     v
-BLL
-     |
-     v
-DAL
-     |
-     v
-PostgreSQL
-```
-
-### Rules
-
-- Keep gRPC handlers thin.
-- Reuse BLL methods.
-- Keep business logic outside gRPC packages.
-- Use context.Context for all service operations.
-- Propagate cancellation and deadlines.
-- Validate incoming messages.
-- Use appropriate gRPC status codes.
-- Handle protobuf-generated files correctly.
-- Use interceptors for logging, authentication, and recovery where appropriate.
-- Register health checking when required.
-- Restrict reflection appropriately in production.
-- Handle graceful server shutdown.
-
-### Prohibited
-
-- Writing business logic inside gRPC handlers.
-- Accessing pgxpool directly from gRPC handlers.
-- Editing generated protobuf files manually.
-- Exposing database-specific errors directly to clients.
-- Ignoring request cancellation.
-- Duplicating functionality already implemented in BLL.
-
----
-
-### Model separation
-
-Keep these concepts separate:
-
-- API request and response DTOs.
-- WebSocket message structures.
-- gRPC protobuf messages.
-- sqlc-generated database models.
-
-### Rules
-
-- Do not expose database models automatically to external clients.
-- Do not manually duplicate generated sqlc models without a reason.
-- Do not use protobuf messages as general business domain models.
-- Do not put unrelated responsibilities into one large struct.
-- Use appropriate JSON, protobuf, and database mappings.
-- Avoid unnecessary pointers and excessive nesting.
-- Keep naming consistent with the existing project.
-
----
-
-# 14. Error Handling
-
-Use consistent, contextual error handling throughout the application.
-
-### Rules
-
-- Wrap errors with `%w`.
-- Never silently ignore errors.
-- Avoid panic for normal application errors.
-- Use sentinel errors or typed application errors where appropriate.
-- Distinguish application errors from infrastructure errors.
-- Map errors to HTTP and gRPC responses in their respective transport layers.
-- Do not make DAL responsible for HTTP or gRPC status codes.
-- Do not expose internal error details to clients.
-
-Example:
-
-```go
-if err != nil {
-    return fmt.Errorf("get user %s: %w", id, err)
-}
-```
-
-### Error ownership
-
-| Layer | Responsibility |
+| Env | Field |
 |---|---|
-| DAL | Detect and wrap database-specific errors |
-| BLL | Define and return application-level errors |
-| API | Map errors to HTTP responses |
-| WebSocket | Map errors to message/protocol responses |
-| gRPC | Map errors to gRPC status codes |
+| `APP_ENV` | `Environment` (`development` default) |
+| `SERVER_HOST` | `Server.Host` |
+| `SERVER_PORT` | `Server.Port` |
+| `DB_URL` | `Database.URL` (required) |
+| `DB_MAX_CONNS` | `Database.MaxConns` |
+| `DB_MIN_CONNS` | `Database.MinConns` |
+| `LOG_LEVEL` | `Logger.Level` |
+| `LOG_FORMAT` | `Logger.Format` |
+| `LOG_DIR` | `Logger.Dir` |
 
-Log an error at the appropriate handling boundary. Avoid logging the same failure repeatedly in every layer.
+Add a new setting on `configs.Config` and in `.env.example` together. Do not call `os.Getenv` from handlers, repositories, or `pkg/jwt`. Do not commit `.env`.
 
----
-
-# 15. Go Coding Standards
-
-Follow idiomatic Go practices.
-
-### General rules
-
-- Use `gofmt`.
-- Follow standard Go naming conventions.
-- Prefer small, focused functions.
-- Keep package responsibilities clear.
-- Avoid unnecessary abstractions.
-- Prefer composition over inheritance-style designs.
-- Avoid circular dependencies.
-- Avoid excessive global variables.
-- Avoid unnecessary mutable shared state.
-- Keep exported APIs minimal.
-- Use meaningful names.
-- Document exported types and functions.
-- Reuse existing utilities.
-- Avoid duplicate code.
-- Prefer standard library functionality when sufficient.
-
-### Context
-
-- Use context.Context for operations that may block or require cancellation.
-- Pass context explicitly as the first argument.
-- Propagate request cancellation and deadlines.
-- Do not store request contexts inside long-lived structs.
-- Do not use `context.Background()` when a request or application context already exists.
-
-### Interfaces
-
-- Define interfaces where they are consumed.
-- Prefer small interfaces.
-- Do not create interfaces for every struct automatically.
-- Avoid unnecessary mock-heavy architectures.
-- Use dependency injection through constructors.
-
-### Concurrency
-
-- Avoid uncontrolled goroutines.
-- Provide cancellation mechanisms.
-- Protect shared mutable state.
-- Use mutexes or channels appropriately.
-- Avoid goroutine leaks.
-- Use `sync.WaitGroup` or `errgroup` when appropriate.
-- Run race detection during testing when applicable.
-
-### Prohibited
-
-- Unnecessary reflection.
-- Excessive generics without a clear benefit.
-- Global database connections hidden inside packages.
-- Global loggers that bypass application dependency injection.
-- Ignored errors.
-- Empty catch-all error handling.
-- Uncontrolled goroutines.
-- Duplicate helpers and utilities.
+`APP_NAME`, `APP_VERSION`, `METRICS_ENABLED`, and `SWAGGER_ENABLED` appear in `.env.example` and are not fields on `configs.Config`. Do not read them until they are added to `configs.Config`.
 
 ---
 
-# 16. Security
+# 6. Packages to reuse
 
-Security must be considered in every transport and application layer.
-
-### General
-
-- Validate all external input.
-- Apply authentication and authorization where required.
-- Never trust client-provided identifiers or permissions.
-- Use least-privilege access.
-- Avoid exposing internal implementation details.
-- Keep dependencies updated and review security advisories.
-- Avoid storing sensitive data in logs.
-
-### Secrets
-
-- Never commit `.env` containing real secrets.
-- Never hardcode API keys, passwords, or tokens.
-- Never return secrets through API or gRPC responses.
-- Use environment configuration and production secret management.
-
-### Database
-
-- Use parameterized SQL.
-- Restrict database permissions.
-- Never construct SQL from untrusted input.
-- Avoid exposing database error messages.
-
-### API and transport
-
-- Use appropriate CORS policies.
-- Validate WebSocket origins.
-- Protect authenticated endpoints.
-- Configure sensible request and message size limits.
-- Apply rate limiting where appropriate.
-- Set timeouts.
-- Do not expose debug endpoints in production.
+- Logging: `pkg/logger.Logger` and `pkg/logger.Interface`.
+- Pool: `database.NewPool`.
+- Tokens: `jwt.New(secret, duration) *jwt.Manager`. JWT is not part of `configs.Config` yet. Extend `configs.Config` before wiring it into `internal/app`.
+- Domain user and profile: `internal/entity/account/auth`.
+- Sentinel errors: `internal/entity/base`.
+- API JSON: `request` and `response` packages next to the versioned controller.
+- SQL models and query methods: `db/sqlc` only. Map them to entity types inside `data_access_layer`.
 
 ---
 
-# 17. Testing
+# 7. Errors, context, and tests
 
-All new functionality must include appropriate tests.
+Wrap errors with `%w`. Return them to the caller. `internal/app` returns errors so `defer` can close the logger and the pool. Do not call `logger.Fatal` or `os.Exit` inside `internal/app`, repositories, or handlers.
 
-### Unit tests
+Pass `context.Context` as the first argument of blocking functions. Request work uses `c.Request.Context()`.
 
-Test:
-
-- BLL business rules.
-- Validation.
-- Error scenarios.
-- Application workflows.
-- Edge cases.
-
-### Integration tests
-
-Test:
-
-- DAL operations.
-- sqlc queries.
-- PostgreSQL constraints.
-- Transactions.
-- Migrations.
-- API integration.
-- gRPC service integration.
-- WebSocket message handling.
-
-### Testing rules
-
-- Use Go's standard testing package.
-- Prefer table-driven tests.
-- Keep tests independent.
-- Use deterministic fixtures.
-- Use isolated test databases.
-- Use real PostgreSQL for PostgreSQL integration tests.
-- Never run tests against production.
-- Reuse existing testing utilities.
-- Test error cases, not only successful execution.
-
-### Required checks
+Tests live beside the package they cover. Use table tests and testify `require` / `assert`, matching `pkg/logger`, `pkg/jwt`, and `internal/app`. `make test` runs:
 
 ```bash
-gofmt -w .
-go vet ./...
-go test ./...
+go test -v -race -covermode atomic -coverprofile=coverage.txt ./internal/... ./pkg/...
 ```
 
-Run the checks relevant to the changed packages and the full project before completing substantial changes.
-
-Use `go test -race ./...` where supported and appropriate.
+Logger construction calls `zerolog.SetGlobalLevel`. Do not mark those tests `t.Parallel()`.
 
 ---
 
-# 18. Dependency Management
+# 8. Formatting and generation
 
-### Rules
-
-- Use Go Modules.
-- Keep `go.mod` and `go.sum` synchronized.
-- Reuse existing dependencies.
-- Prefer the standard library.
-- Avoid adding packages for trivial functionality.
-- Review new dependencies before adding them.
-- Avoid unnecessary dependency upgrades.
-- Do not introduce duplicate logging, validation, database, or HTTP frameworks.
-
-### Prohibited
-
-- Introducing an ORM.
-- Introducing another SQL generator.
-- Introducing a second configuration framework.
-- Introducing multiple logger implementations.
-- Adding unnecessary utility frameworks.
-- Replacing established project dependencies without justification.
+Format with the repository `make format` tools: `gofumpt` and `gci` (`standard`, then `default`). After query or schema changes run `make sqlc` (`sqlc generate` using `sqlc.yml`). Do not edit files in `db/sqlc/`.
 
 ---
 
-# 19. Application Startup and Shutdown
+# 9. Prohibited unless the task explicitly asks
 
-Use a centralized application startup process.
-
-### Startup responsibilities
-
-1. Load configuration.
-2. Validate configuration.
-3. Initialize the logger.
-4. Initialize PostgreSQL connection pool.
-5. Verify database connectivity.
-6. Initialize sqlc queries and repositories.
-7. Initialize BLL services.
-8. Initialize API, WebSocket, and gRPC components.
-9. Register middleware and routes.
-10. Start application servers.
-
-### Shutdown responsibilities
-
-- Listen for termination signals.
-- Stop accepting new work.
-- Gracefully shut down HTTP.
-- Gracefully stop gRPC.
-- Close WebSocket connections.
-- Wait for active operations where appropriate.
-- Close the database connection pool.
-- Flush or release logging resources when required.
-
-### Rules
-
-- Do not initialize application infrastructure inside request handlers.
-- Do not create multiple independent application instances unnecessarily.
-- Do not ignore startup errors.
-- Do not terminate the process using `log.Fatal` inside reusable packages.
-- Ensure all application servers can shut down cleanly.
-
----
-
-# 20. Makefile and Development Workflow
-
-Keep the existing Makefile and its environment-loading behavior.
-
-The Makefile must:
-
-- Load `.env` when available.
-- Fall back to `.env.example` when `.env` is missing, according to the existing project contract.
-- Provide useful development commands.
-- Avoid hardcoded production credentials.
-
-Example targets:
-
-```makefile
-.PHONY: run test lint sqlc migrate-up migrate-down build
-
-run:
-	go run ./cmd/api
-
-build:
-	go build -o bin/api ./cmd/api
-
-test:
-	go test ./...
-
-lint:
-	go vet ./...
-
-sqlc:
-	sqlc generate
-
-migrate-up:
-	migrate -path db/migrations -database "$(DATABASE_URL)" up
-
-migrate-down:
-	migrate -path db/migrations -database "$(DATABASE_URL)" down 1
-```
-
-Use the existing migration tool and startup path. Do not replace project commands without checking how they are currently used.
-
----
-
-# 21. Mandatory Development Workflow
-
-Before implementing any feature:
-
-1. Inspect the existing project structure.
-2. Read the relevant existing packages.
-4. Understand the existing API, WebSocket, and gRPC implementations.
-5. Understand configuration and settings responsibilities.
-6. Identify the correct architectural layer.
-7. Implement only the required changes.
-8. Add or update tests.
-9. Run relevant formatting and validation commands.
-
-### For database-related features
-
-1. Inspect the existing PostgreSQL schema.
-2. Create or update SQL migration files.
-3. Add or update SQL queries in `db/queries/`.
-4. Run `sqlc generate`.
-5. Implement operations in DAL.
-6. Implement business rules in BLL.
-7. Expose functionality through API, WebSocket, or gRPC as needed.
-8. Add tests.
-9. Verify the generated changes and migration behavior.
-
-### For API features
-
-1. Define or reuse request and response structs.
-2. Implement or reuse BLL functionality.
-3. Add a thin Gin handler.
-4. Register the route.
-5. Apply appropriate middleware.
-6. Add tests.
-
-### For WebSocket features
-
-1. Inspect the existing connection and message architecture.
-2. Define or reuse message structures.
-3. Validate incoming messages.
-4. Reuse BLL methods.
-5. Handle errors and connection lifecycle.
-6. Add tests.
-
-### For gRPC features
-
-1. Inspect existing service definitions.
-2. Reuse existing protobuf structures.
-3. Update protobuf definitions only when necessary.
-4. Regenerate generated code using the established project tooling.
-5. Implement thin service handlers.
-6. Reuse BLL methods.
-7. Add tests.
-
----
-
-# 22. Strictly Prohibited Actions
-
-Unless the user explicitly authorizes an exception, NEVER:
-
-### Architecture
-- Create a parallel architecture.
-- Duplicate existing API, WebSocket, or gRPC components.
-- Bypass BLL.
-- Bypass DAL.
-- Put business logic into transport handlers.
-- Add unnecessary abstraction layers.
-- Create circular package dependencies.
-
-### Database
-- Introduce GORM, Ent, Bun, or another ORM.
-- Use database/sql or sqlx.
-- Bypass sqlc for ordinary application queries.
-- Put SQL inside BLL.
-- Access pgxpool from handlers.
-- Manually edit `db/sqlc/`.
-
-### Configuration
-- Create another config loader.
-- Read environment variables outside `configs/base.go`.
-- Hardcode credentials, DSNs, or server ports.
-- Duplicate existing settings.
-- Commit secrets.
-
-### Logging
-- Use print statements as application logging.
-- Create multiple logger frameworks.
-- Log credentials or sensitive information.
-- Log the same failure at every layer.
-- Create hidden global logger dependencies.
-
-### General development
-- Rewrite existing functionality unnecessarily.
-- Rename existing packages without a clear requirement.
-- Add unnecessary dependencies.
-- Commit generated noise unrelated to the change.
-- Ignore errors.
-- Ignore context cancellation.
-- Create uncontrolled goroutines.
-- Skip relevant tests.
-- Change existing public behavior without a requirement.
-
----
-
-# 23. AI Enforcement Rules
-
-These rules apply to every AI-generated code change.
-
-Before writing code:
-
-- Inspect the existing implementation.
-- Follow the existing naming conventions.
-- Reuse existing structures.
-- Reuse existing utilities.
-- Identify the correct architectural layer.
-- Follow the dependency direction.
-- Respect existing configurations and settings.
-- Preserve existing API, WebSocket, and gRPC behavior.
-
-When implementing new code:
-
-- Use idiomatic Go.
-- Keep functions small.
-- Inject dependencies through constructors.
-- Use structured logging.
-- Use typed configuration.
-- Use context.Context.
-- Use DAL for database operations.
-- Use BLL for business logic.
-- Use sqlc and pgx/v5 for PostgreSQL.
-- Include tests where appropriate.
-
-When a requirement conflicts with these rules:
-
-1. Do not silently introduce an alternative framework.
-2. Explain the architectural conflict.
-3. Prefer a solution consistent with this template.
-4. Request explicit authorization before introducing a prohibited technology or changing a mandatory architectural decision.
-
-**Do not overengineer. Prefer simple, maintainable, testable, type-safe Go code.**
-
----
-
-# FINAL NON-NEGOTIABLE PRINCIPLES
-
-1. Follow the existing project structure.
-2. Reuse existing API, WebSocket, gRPC, configs.
-3. Keep transport logic separate from business logic.
-4. Use BLL for all application business functionality.
-5. Use DAL for all database operations.
-6. Use PostgreSQL + pgx/v5 + pgxpool + sqlc.
-7. Never introduce an ORM.
-8. Never manually edit generated sqlc or protobuf code.
-9. Use `log/slog` or the existing centralized logger.
-10. Load environment variables only through `configs/base.go`.
-11. Inject configuration and dependencies through constructors.
-12. Use context.Context throughout request and database operations.
-13. Handle errors explicitly and consistently.
-14. Write tests for new functionality.
-15. Preserve existing behavior and avoid unrelated changes.
-
-**DEFAULT ARCHITECTURE:**
-
-`Gin / WebSocket / gRPC → BLL → DAL → sqlc → pgxpool → PostgreSQL`
-
-**DEFAULT LOGGING:** Structured logging with `log/slog`.
-
-**DEFAULT CONFIGURATION:** Existing `.env` + `configs/base.go`.
-
-**DEFAULT DATABASE:** PostgreSQL + pgx/v5 + pgxpool + sqlc.
-
-These rules are mandatory for all project development unless explicitly overridden by the user.
+- GORM, Ent, Bun, sqlx, `database/sql`, or `lib/pq`
+- A second SQL generator or a hand-written CRUD layer that duplicates sqlc
+- `log/slog`, zap, or zerolog used outside `pkg/logger`
+- Another `.env` loader besides `configs.Load`
+- WebSocket, gRPC, Cobra, or a new `cmd/` binary
+- Hand edits under `db/sqlc/`
+- Secrets, DSNs, or tokens in logs or API responses
