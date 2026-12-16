@@ -75,10 +75,10 @@ Makefile
 3. `sqlc.New(pool)`
 4. Repository constructors
 5. `restapi.NewRouter`
-6. `http.Server` on `net.JoinHostPort(cfg.Server.Host, cfg.Server.Port)`
-7. Shutdown when `ctx` is canceled, with a 10 second timeout
+6. `httpserver.New` from `pkg/httpServer` on `net.JoinHostPort(cfg.Server.Host, cfg.Server.Port)`, using the router from `restapi.NewRouter`
+7. Shutdown through `httpserver.Server.Shutdown` when `ctx` is canceled, with a 10 second timeout
 
-Gin release mode is set in `internal/app` for `production` and `staging`. Server timeouts already set there are `ReadHeaderTimeout` 5s, `ReadTimeout` 15s, `WriteTimeout` 15s, and `IdleTimeout` 60s. Reuse that server instead of starting another one.
+Gin release mode is set in `internal/app` for `production` and `staging`. The server options used there are `ReadHeaderTimeout` 5s, `ReadTimeout` 15s, `WriteTimeout` 15s, and `IdleTimeout` 60s. Reuse `pkg/httpServer` instead of starting another HTTP server.
 
 Do not open a database pool, load `.env`, or build the router inside a handler.
 

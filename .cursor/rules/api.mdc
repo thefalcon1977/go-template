@@ -5,7 +5,7 @@ alwaysApply: true
 
 # HTTP API
 
-Gin is the HTTP framework. The API is the transport in `internal/controller/restapi`. Wiring and the `http.Server` live in `internal/app`.
+Gin is the HTTP framework. The API is the transport in `internal/controller/restapi`. `internal/app` builds that router and passes it to `pkg/httpServer`.
 
 ---
 
@@ -97,7 +97,7 @@ Keep these types apart:
 
 # 4. Server
 
-`internal/app` starts one `http.Server` with the Gin engine as `Handler`. Host and port come from `cfg.Server`. Request context is the server `BaseContext`. Shutdown uses a 10 second timeout when the application context is canceled.
+`internal/app` starts one `httpserver.Server` with the Gin engine from `restapi.NewRouter`. Host and port come from `cfg.Server`. Request context is `httpserver.BaseContext`. Shutdown uses a 10 second timeout when the application context is canceled.
 
 Do not call `http.ListenAndServe` from a handler or from `main`. `main` only calls `app.Run`.
 

@@ -16,7 +16,7 @@ Do not read `os.Getenv` in middleware. Do not import `db/sqlc`, `pgxpool`, or Gi
 # 1. What already runs
 
 - `gin.Recovery()` on every route registered by `NewRouter`.
-- `http.Server` timeouts and shutdown in `internal/app`.
+- HTTP timeouts and shutdown in `pkg/httpServer`, configured from `internal/app`.
 - Signal cancellation in `cmd/app/main.go`, passed into `app.Run` as the request base context.
 
 Do not wrap handlers in a second recovery middleware. Do not start a second HTTP server to apply timeouts.

@@ -2,10 +2,8 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +14,7 @@ import (
 	"github.com/thefalcon1977/go-template/internal/controller/restapi/account/auth/v1/handlers"
 	"github.com/thefalcon1977/go-template/internal/repository/data_access_layer"
 	"github.com/thefalcon1977/go-template/pkg/database"
+	httpserver "github.com/thefalcon1977/go-template/pkg/httpServer"
 	"github.com/thefalcon1977/go-template/pkg/logger"
 )
 
@@ -58,41 +57,24 @@ func run(ctx context.Context, cfg *configs.Config, l *logger.Logger) error {
 	users := dataaccesslayer.NewUserRepository(queries)
 	router := restapi.NewRouter(handlers.NewUserHandler(users))
 
-	srv := &http.Server{
-		Addr:              net.JoinHostPort(cfg.Server.Host, cfg.Server.Port),
-		Handler:           router,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		BaseContext: func(net.Listener) context.Context {
-			return ctx
-		},
-	}
+	addr := net.JoinHostPort(cfg.Server.Host, cfg.Server.Port)
+	srv := httpserver.New(
+		l,
+		httpserver.Engine(router),
+		httpserver.Address(addr),
+		httpserver.BaseContext(ctx),
+		httpserver.ReadHeaderTimeout(5*time.Second),
+		httpserver.ReadTimeout(15*time.Second),
+		httpserver.WriteTimeout(15*time.Second),
+		httpserver.IdleTimeout(60*time.Second),
+		httpserver.ShutdownTimeout(shutdownTimeout),
+	)
 
-	l.Info("app started env=%s addr=%s", cfg.Environment, srv.Addr)
-
-	return serve(ctx, srv, l)
-}
-
-func serve(ctx context.Context, srv *http.Server, l *logger.Logger) error {
-	ln, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
-		return fmt.Errorf("listen %s: %w", srv.Addr, err)
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		serveErr := srv.Serve(ln)
-		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			errCh <- serveErr
-			return
-		}
-		errCh <- nil
-	}()
+	srv.Start()
+	l.Info("app started env=%s addr=%s", cfg.Environment, addr)
 
 	select {
-	case err := <-errCh:
+	case err := <-srv.Notify():
 		if err != nil {
 			return fmt.Errorf("serve http: %w", err)
 		}
@@ -102,15 +84,8 @@ func serve(ctx context.Context, srv *http.Server, l *logger.Logger) error {
 
 	l.Info("app shutting down")
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := srv.Shutdown(); err != nil {
 		return fmt.Errorf("shutdown http server: %w", err)
-	}
-
-	if err := <-errCh; err != nil {
-		return fmt.Errorf("serve http: %w", err)
 	}
 
 	return nil
