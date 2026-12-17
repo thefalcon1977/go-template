@@ -135,6 +135,12 @@ sqlc-vet: ### lint SQL queries (requires sqlc.yaml + schema)
 sqlc: sqlc-generate ### alias for sqlc-generate
 .PHONY: sqlc
 
+generate-users: ### generate synthetic users (usage: make generate-users LIMIT=10)
+	@test -n "$(LIMIT)" || (echo "LIMIT is required, e.g. make generate-users LIMIT=10"; exit 1)
+	@test "$(LIMIT)" -gt 0 2>/dev/null || (echo "LIMIT must be a positive integer"; exit 1)
+	go run ./cmd/generate -limit=$(LIMIT)
+.PHONY: generate-users
+
 bin-deps: ### install tools
 	go install tool
 	go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
