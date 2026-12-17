@@ -13,7 +13,9 @@ type Querier interface {
 	CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error)
 	DeleteProfile(ctx context.Context, userID int64) (int64, error)
 	GetProfileByUserID(ctx context.Context, userID int64) (Profile, error)
+	GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error)
 	GetUserCredentialsByEmail(ctx context.Context, email string) (GetUserCredentialsByEmailRow, error)
+	GetUserList(ctx context.Context, arg GetUserListParams) ([]GetUserListRow, error)
 	UpdateProfile(ctx context.Context, arg UpdateProfileParams) (Profile, error)
 	UpdateProfileAvatar(ctx context.Context, arg UpdateProfileAvatarParams) (Profile, error)
 }

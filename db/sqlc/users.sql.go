@@ -56,6 +56,69 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 	return i, err
 }
 
+const getUserByID = `-- name: GetUserByID :one
+SELECT
+    u.id,
+    u.username,
+    u.email,
+    u.is_active,
+    u.created_at,
+    u.updated_at,
+    p.user_id AS profile_user_id,
+    p.first_name,
+    p.last_name,
+    p.bio,
+    p.avatar_key,
+    p.avatar_content_type,
+    p.avatar_size_bytes,
+    p.created_at AS profile_created_at,
+    p.updated_at AS profile_updated_at
+FROM users u
+LEFT JOIN profiles p ON p.user_id = u.id
+WHERE u.id = $1
+`
+
+type GetUserByIDRow struct {
+	ID                int64
+	Username          string
+	Email             string
+	IsActive          bool
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	ProfileUserID     *int64
+	FirstName         *string
+	LastName          *string
+	Bio               *string
+	AvatarKey         *string
+	AvatarContentType *string
+	AvatarSizeBytes   *int64
+	ProfileCreatedAt  pgtype.Timestamptz
+	ProfileUpdatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error) {
+	row := q.db.QueryRow(ctx, getUserByID, id)
+	var i GetUserByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Email,
+		&i.IsActive,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ProfileUserID,
+		&i.FirstName,
+		&i.LastName,
+		&i.Bio,
+		&i.AvatarKey,
+		&i.AvatarContentType,
+		&i.AvatarSizeBytes,
+		&i.ProfileCreatedAt,
+		&i.ProfileUpdatedAt,
+	)
+	return i, err
+}
+
 const getUserCredentialsByEmail = `-- name: GetUserCredentialsByEmail :one
 SELECT
     id,
@@ -85,37 +148,56 @@ func (q *Queries) GetUserCredentialsByEmail(ctx context.Context, email string) (
 	return i, err
 }
 
-const getUserByID = `-- name: GetUserByID :one
+const getUserList = `-- name: GetUserList :many
 SELECT
-    id,
-    email,
-	username,
-	created_at,
-	updated_at,
-    is_active
-FROM users
-WHERE id = $1
+    u.id,
+    u.username,
+    u.email,
+    u.is_active,
+    u.created_at,
+    u.updated_at
+FROM users u
+ORDER BY u.id DESC
+LIMIT $1 OFFSET $2
 `
 
-type GetUserByIDRow struct {
+type GetUserListParams struct {
+	Limit  int32
+	Offset int32
+}
+
+type GetUserListRow struct {
 	ID        int64
 	Username  string
 	Email     string
+	IsActive  bool
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
-	IsActive  bool
 }
 
-func (q *Queries) GetUserByID(ctx context.Context, id int64) (GetUserByIDRow, error) {
-	row := q.db.QueryRow(ctx, getUserByID, id)
-	var i GetUserByIDRow
-	err := row.Scan(
-		&i.ID,
-		&i.Username,
-		&i.Email,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.IsActive,
-	)
-	return i, err
+func (q *Queries) GetUserList(ctx context.Context, arg GetUserListParams) ([]GetUserListRow, error) {
+	rows, err := q.db.Query(ctx, getUserList, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []GetUserListRow{}
+	for rows.Next() {
+		var i GetUserListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Email,
+			&i.IsActive,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

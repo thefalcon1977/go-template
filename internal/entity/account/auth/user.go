@@ -7,6 +7,7 @@ type User struct {
     ID        int64
     Username  string
     Email     string
+    Profile   *Profile `json:"profile,omitempty"`
     IsActive  bool
     CreatedAt time.Time
     UpdatedAt time.Time

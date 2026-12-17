@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"github.com/thefalcon1977/go-template/pkg/logger"
-	"github.com/thefalcon1977/go-template/internal/controller/restapi/account/auth/v1/response"
 
 	"github.com/gin-gonic/gin"
 	"github.com/thefalcon1977/go-template/internal/repository/data_access_layer"
@@ -43,13 +42,36 @@ func (h *UserHandler) GetUserByID(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
         "success": true,
         "message": "User retrieved successfully",
-        "data":    response.UserResponse{
-			ID:        user.ID,
-			Username:  user.Username,
-			Email:     user.Email,
-			IsActive:  user.IsActive,
-			CreatedAt: user.CreatedAt,
-			UpdatedAt: user.UpdatedAt,
-		},
+        "data":    user,
     })
+}
+
+
+func (h *UserHandler) GetUserList(c *gin.Context) {
+	l, _ := logger.New("", "", "", "core")
+	limit, err := strconv.ParseInt(c.Query("limit"), 10, 64)
+	offset, err := strconv.ParseInt(c.Query("offset"), 10, 64)
+	if err != nil || limit <= 0 {
+		l.Error(err)
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "Invalid limit",
+
+		})
+		return
+	}
+	users, err := h.users.GetUserList(c.Request.Context(), int32(limit), int32(offset))
+	if err != nil {
+		l.Error(err)
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"success": false,
+			"message": "Failed to get user list",
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "User list retrieved successfully",
+		"data":    users,
+	})
 }

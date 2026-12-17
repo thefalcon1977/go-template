@@ -9,5 +9,6 @@ func RegisterRoutes(api *gin.RouterGroup, h *handlers.UserHandler) {
     users := api.Group("/users")
     {
         users.GET("/:id", h.GetUserByID)
+        users.GET("/list", h.GetUserList)
     }
 }
